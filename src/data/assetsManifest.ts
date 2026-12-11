@@ -169,35 +169,5 @@ export const ASSETS_MANIFEST = {
     "crimson": "./assets/scenes/scene_crimson.jpg",
     "frost": "./assets/scenes/scene_frost.jpg",
     "jade": "./assets/scenes/scene_jade.jpg"
-  },
-  "moba": {
-    "riftMap": "./assets/moba/rift_3d_map.jpg",
-    "riftMinimap": "./assets/moba/rift_minimap.jpg",
-    "turretBlue": "./assets/moba/turret_blue.webp",
-    "turretRed": "./assets/moba/turret_red.webp",
-    "nexusBlue": "./assets/moba/nexus_blue.webp",
-    "nexusRed": "./assets/moba/nexus_red.webp",
-    "minionBlue": "./assets/moba/minion_blue.webp",
-    "minionRed": "./assets/moba/minion_red.webp",
-    "minionSiege": "./assets/moba/minion_siege.webp",
-    "brush3d": "./assets/moba/brush_3d.webp",
-    "golemBlue": "./assets/moba/golem_blue.webp",
-    "golemRed": "./assets/moba/golem_red.webp",
-    "baron3d": "./assets/moba/baron_3d.webp",
-    "tree3d": "./assets/moba/tree_3d.webp",
-    "hero3d": {
-      "cyber": "./assets/moba/hero3d_cyber.webp",
-      "crimson": "./assets/moba/hero3d_crimson.webp",
-      "frost": "./assets/moba/hero3d_frost.webp",
-      "jade": "./assets/moba/hero3d_jade.webp"
-    },
-    "items": {
-      "boots": "./assets/moba/item_boots.webp",
-      "botrk": "./assets/moba/item_botrk.webp",
-      "deathcap": "./assets/moba/item_deathcap.webp",
-      "infinity": "./assets/moba/item_infinity.webp",
-      "randuin": "./assets/moba/item_randuin.webp",
-      "ga": "./assets/moba/item_ga.webp"
-    }
   }
 } as const;
