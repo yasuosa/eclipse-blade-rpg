@@ -330,9 +330,10 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
           </div>
         </div>
         {renderBossBar()}
-        {hud && (hud.witchTime > 0 || hud.shadowBuffT > 0 || hud.asuraBerserk || hud.gamepadConnected) && (
+        {hud && (hud.witchTime > 0 || hud.shadowBuffT > 0 || hud.bannerBuffT > 0 || hud.asuraBerserk || hud.gamepadConnected) && (
           <div className="status-buff-row">
             {hud.witchTime > 0 && <span className="buff-pill witch">⏱️ 魔女时间 {hud.witchTime.toFixed(1)}s</span>}
+            {hud.bannerBuffT > 0 && <span className="buff-pill asura">🚩 战旗狂暴 {hud.bannerBuffT.toFixed(1)}s</span>}
             {hud.shadowBuffT > 0 && <span className="buff-pill shadow">🌑 幽魂极速 {hud.shadowBuffT.toFixed(1)}s</span>}
             {hud.asuraBerserk && <span className="buff-pill asura">🩸 修罗狂化 +35%ATK</span>}
             {hud.gamepadConnected && <span className="buff-pill gp">🎮 手柄已连接</span>}
@@ -461,8 +462,8 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
 
         {hud && (
           <div className="minimap-box">
-            <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 5, display: 'flex', justifyContent: 'space-between', gap: 14 }}>
-              <span>{diffSpec.short} · 小地图</span>
+            <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4, display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <span>{diffSpec.short} · {hud.biomeName.split(' · ')[1] || '地下城'}</span>
               <span style={{ color: hud.roomCleared ? '#5cff9d' : '#ff6b81' }}>
                 {hud.roomCleared ? '门已开' : `余敌 ${hud.aliveEnemies}`}
               </span>
@@ -471,8 +472,8 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
               style={{
                 display: 'grid',
                 gridTemplateColumns: `repeat(${hud.minimap.cols}, 26px)`,
-                gridTemplateRows: `repeat(${hud.minimap.rows}, 19px)`,
-                gap: 4,
+                gridTemplateRows: `repeat(${hud.minimap.rows}, 20px)`,
+                gap: 6,
               }}
             >
               {Array.from({ length: hud.minimap.rows }).map((_, gy) =>
@@ -483,22 +484,44 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
                   const bg = isCur
                     ? kit.accent
                     : rm.kind === 'boss'
-                    ? 'rgba(255,36,66,0.45)'
+                    ? 'rgba(255,36,66,0.48)'
+                    : rm.kind === 'secret'
+                    ? 'rgba(192,132,252,0.42)'
+                    : rm.kind === 'fountain'
+                    ? 'rgba(56,189,248,0.40)'
                     : rm.kind === 'treasure'
                     ? 'rgba(255,212,59,0.38)'
                     : rm.kind === 'shrine'
                     ? 'rgba(92,255,157,0.34)'
+                    : rm.kind === 'elite'
+                    ? 'rgba(251,146,60,0.34)'
                     : rm.cleared
-                    ? 'rgba(255,255,255,0.22)'
+                    ? 'rgba(255,255,255,0.24)'
                     : 'rgba(255,255,255,0.08)';
-                  const sym = rm.kind === 'boss' ? '👹' : rm.kind === 'treasure' ? '✨' : rm.kind === 'shrine' ? '⛩' : isCur ? '●' : '';
+                  const sym =
+                    rm.kind === 'boss'
+                      ? '👹'
+                      : rm.kind === 'secret'
+                      ? '💎'
+                      : rm.kind === 'fountain'
+                      ? '💧'
+                      : rm.kind === 'treasure'
+                      ? '✨'
+                      : rm.kind === 'shrine'
+                      ? '⛩'
+                      : rm.kind === 'elite'
+                      ? '💀'
+                      : isCur
+                      ? '●'
+                      : '';
                   return (
                     <div
                       key={rm.id}
                       style={{
+                        position: 'relative',
                         borderRadius: 4,
                         background: bg,
-                        border: isCur ? '1.5px solid #fff' : '1px solid rgba(255,255,255,0.2)',
+                        border: isCur ? '1.5px solid #fff' : '1px solid rgba(255,255,255,0.22)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -508,6 +531,32 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
                       }}
                     >
                       {sym}
+                      {rm.doors.E && rm.doors.E !== 'NEXT_WAVE' && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            right: -7,
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: 7,
+                            height: 3,
+                            background: rm.cleared ? 'rgba(92,255,157,0.85)' : 'rgba(255,255,255,0.35)',
+                          }}
+                        />
+                      )}
+                      {rm.doors.S && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: -7,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            width: 3,
+                            height: 7,
+                            background: rm.cleared ? 'rgba(92,255,157,0.85)' : 'rgba(255,255,255,0.35)',
+                          }}
+                        />
+                      )}
                     </div>
                   );
                 })

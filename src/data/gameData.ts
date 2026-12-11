@@ -179,13 +179,19 @@ export interface RoomTheme {
   flameHex: number;
   rune: string;
   runeHex: number;
+  weather: 'cyber' | 'crypt' | 'ash' | 'ember' | 'snow' | 'jade';
+  rayHex: number;
+  rayAlpha: number;
+  carpetHex?: number;
 }
 
 export const ROOM_THEMES: Record<number, RoomTheme> = {
-  1: { name: '外殿 · 霓虹蚀界圣堂', tintHex: 0x061224, tintAlpha: 0.28, flame: '#00e5ff', flameHex: 0x00e5ff, rune: '#00e5ff', runeHex: 0x00e5ff },
-  2: { name: '地窟 · 幽冥咒印墓穴', tintHex: 0x1a082a, tintAlpha: 0.34, flame: '#d946ef', flameHex: 0xd946ef, rune: '#d946ef', runeHex: 0xd946ef },
-  3: { name: '内殿 · 血月断罪教堂', tintHex: 0x28060e, tintAlpha: 0.34, flame: '#ff304f', flameHex: 0xff304f, rune: '#ff3858', runeHex: 0xff3858 },
-  4: { name: '王座 · 深渊绯红圣坛', tintHex: 0x34040c, tintAlpha: 0.38, flame: '#ff1e3c', flameHex: 0xff1e3c, rune: '#ff2442', runeHex: 0xff2442 },
+  1: { name: '外殿 · 霓虹蚀界圣堂', tintHex: 0x061224, tintAlpha: 0.28, flame: '#00e5ff', flameHex: 0x00e5ff, rune: '#00e5ff', runeHex: 0x00e5ff, weather: 'cyber', rayHex: 0x00e5ff, rayAlpha: 0.11 },
+  2: { name: '地窟 · 幽冥咒印墓穴', tintHex: 0x1a082a, tintAlpha: 0.34, flame: '#d946ef', flameHex: 0xd946ef, rune: '#d946ef', runeHex: 0xd946ef, weather: 'crypt', rayHex: 0xc084fc, rayAlpha: 0.10 },
+  3: { name: '内殿 · 血月断罪教堂', tintHex: 0x28060e, tintAlpha: 0.34, flame: '#ff304f', flameHex: 0xff304f, rune: '#ff3858', runeHex: 0xff3858, weather: 'ash',   rayHex: 0xff3858, rayAlpha: 0.13, carpetHex: 0x6b0b1d },
+  4: { name: '王座 · 深渊绯红圣坛', tintHex: 0x34040c, tintAlpha: 0.38, flame: '#ff1e3c', flameHex: 0xff1e3c, rune: '#ff2442', runeHex: 0xff2442, weather: 'ember', rayHex: 0xff2442, rayAlpha: 0.14, carpetHex: 0x4c0714 },
+  5: { name: '雪域 · 霜月废墟圣堂', tintHex: 0x071a2b, tintAlpha: 0.30, flame: '#7dd3fc', flameHex: 0x7dd3fc, rune: '#bae6fd', runeHex: 0xbae6fd, weather: 'snow',  rayHex: 0xbae6fd, rayAlpha: 0.12 },
+  6: { name: '幽庭 · 百鬼翠炎鸟居', tintHex: 0x06201a, tintAlpha: 0.32, flame: '#18f2a8', flameHex: 0x18f2a8, rune: '#18f2a8', runeHex: 0x18f2a8, weather: 'jade',  rayHex: 0x18f2a8, rayAlpha: 0.10 },
 };
 
 export const HERO_ORDER: HeroId[] = ['cyber', 'crimson', 'frost', 'jade'];
@@ -388,26 +394,26 @@ export const HERO_KITS: Record<HeroId, HeroKit> = {
 export const DUNGEONS: DungeonSpec[] = [
   {
     id: 'sanctum', name: '洛兰暗廊 · 蚀界圣堂', enName: 'ECLIPSE SANCTUM',
-    recLv: 'Lv.1+', recGs: 120, rooms: 7, themes: [1, 2], bossTheme: 4, baseScale: 1.0,
+    recLv: 'Lv.1+', recGs: 120, rooms: 8, themes: [1, 5, 2], bossTheme: 4, baseScale: 1.0,
     goldBase: 260, shardBase: 14,
-    badge: '7 格分支地下城',
-    desc: '经典 DNF 7 格分支地下城：含起始殿、4 战斗房、1 秘宝宝箱房与 1 赐福祭坛，终点迎战深渊绯红之瞳！',
-    dropHint: '掉落：稀有 ~ 传说装备 · 首领概率爆史诗金光柱',
+    badge: '8 格多生态分支',
+    desc: '经典 DNF 8 格多生态分支地下城：穿越霓虹圣堂与霜月废墟，含爆裂魔晶桶、地刺机关、灵泉与隐藏晶脉密室！',
+    dropHint: '掉落：稀有 ~ 传说装备 · 密室必出深渊晶脉与史诗宝箱',
   },
   {
     id: 'catacombs', name: '咒印墓穴 · 幽冥回廊', enName: 'CURSED CATACOMBS',
-    recLv: 'Lv.3+', recGs: 260, rooms: 8, themes: [2, 3], bossTheme: 4, baseScale: 1.28,
+    recLv: 'Lv.3+', recGs: 260, rooms: 9, themes: [2, 6, 3], bossTheme: 4, baseScale: 1.28,
     goldBase: 420, shardBase: 26,
-    badge: '8 格团本 · 剑魔领主',
-    desc: '幽紫深层地下墓穴：重甲领骑与死神收割者成群镇守，终点迎战专属高速领主《幽冥千刃剑魔》（三段瞬斩+月牙刀阵）！',
+    badge: '9 格团本 · 剑魔领主',
+    desc: '幽紫地窟连接百鬼翠炎鸟居：密布地刺陷阱与狂暴战旗，终点迎战专属高速领主《幽冥千刃剑魔》！',
     dropHint: '掉落：神器 ~ 史诗装备 · 大量深渊强化晶石',
   },
   {
     id: 'cathedral', name: '血月大教堂 · 终焉王座', enName: 'BLOOD-MOON CATHEDRAL',
-    recLv: 'Lv.5+', recGs: 420, rooms: 9, themes: [3, 2], bossTheme: 4, baseScale: 1.56,
+    recLv: 'Lv.5+', recGs: 420, rooms: 10, themes: [3, 6, 5], bossTheme: 4, baseScale: 1.56,
     goldBase: 680, shardBase: 45,
-    badge: '9 格终极 · 血月主教',
-    desc: '最高规格 9 格血月大教堂深渊团本：终点迎战专属领主《血月圣堂大主教》（双轨圣光射线+六连血月天陨），必出高阶套装！',
+    badge: '10 格终极 · 血月主教',
+    desc: '最高规格 10 格血月大教堂深渊团本：红毯圣殿、双密室与密集机关阵，终点直面《血月圣堂大主教》！',
     dropHint: '掉落：高概率传说 / 史诗毕业神装 · 翻牌双倍晶石',
   },
   {
@@ -415,15 +421,15 @@ export const DUNGEONS: DungeonSpec[] = [
     recLv: 'BOSS', recGs: 220, rooms: 1, themes: [4], bossTheme: 4, baseScale: 1.22,
     goldBase: 380, shardBase: 28,
     badge: '直面领主 · 练刀刷装',
-    desc: '跳过小怪直接空降深渊日蚀王座！满觉醒能量开局，畅快体验 12 管血条与破防斩杀，速刷毕业武器！',
+    desc: '跳过小怪直接空降深渊日蚀王座！满觉醒能量+狂暴战旗开局，畅快体验 12 管血条与破防斩杀！',
     dropHint: '掉落：领主专属史诗武器与蚀界核心高爆率',
   },
   {
     id: 'endless', name: '绝望之塔 · 无尽蚀界', enName: 'TOWER OF DESPAIR',
-    recLv: '∞', recGs: 180, rooms: 99, themes: [1, 2, 3, 4], bossTheme: 4, baseScale: 1.0,
+    recLv: '∞', recGs: 180, rooms: 99, themes: [1, 2, 3, 4, 5, 6], bossTheme: 4, baseScale: 1.0,
     goldBase: 220, shardBase: 16,
-    badge: '无限爬塔 · 冲榜',
-    desc: '每层随机切换 4 套圣堂/墓穴/血月/王座舞台，魔物逐层变强，每过一层吸收深渊赐福冲击极限层数！',
+    badge: '无限爬塔 · 6大生态',
+    desc: '每层随机切换 6 大圣堂/墓穴/血月/霜月/百鬼鸟居/王座舞台，机关与魔物逐层变强，每过一层吸收赐福冲击极限！',
     dropHint: '掉落：层数越高史诗爆率与金币翻倍叠加',
   },
 ];

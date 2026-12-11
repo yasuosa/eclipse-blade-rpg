@@ -31,7 +31,7 @@ export interface MinimapRoom {
   id: string;
   gx: number;
   gy: number;
-  kind: 'start' | 'combat' | 'treasure' | 'shrine' | 'elite' | 'boss';
+  kind: 'start' | 'combat' | 'treasure' | 'shrine' | 'elite' | 'boss' | 'secret' | 'fountain';
   visited: boolean;
   cleared: boolean;
   doors: { N: string | null; S: string | null; W: string | null; E: string | null };
@@ -84,8 +84,10 @@ export interface HudSnapshot {
   witchTime: number;
   bossPhase2: boolean;
   shadowBuffT: number;
+  bannerBuffT: number;
   asuraBerserk: boolean;
   gamepadConnected: boolean;
+  biomeName: string;
 }
 
 export interface DungeonEndSummary {
@@ -181,12 +183,37 @@ interface EnemyEntity {
 interface CrateEntity {
   x: number;
   z: number;
-  kind: 'supply' | 'chest' | 'shrine';
+  kind: 'supply' | 'chest' | 'shrine' | 'barrel' | 'fountain' | 'banner' | 'crystal';
   broken: boolean;
   root: Container;
   spr: Sprite;
   glow?: Sprite;
   circle?: Sprite;
+}
+
+interface SpikeTrap {
+  x: number;
+  z: number;
+  rX: number;
+  rZ: number;
+  phase: number;
+  period: number;
+  state: 'idle' | 'warn' | 'active';
+  dmgCdPlayer: number;
+  dmgCdEnemy: number;
+  root: Container;
+  spr: Sprite;
+  glow: Sprite;
+}
+
+interface AmbientMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  phase: number;
 }
 
 interface LootEntity {
@@ -211,13 +238,14 @@ interface RoomState {
   id: string;
   gx: number;
   gy: number;
-  kind: 'start' | 'combat' | 'treasure' | 'shrine' | 'elite' | 'boss';
+  kind: 'start' | 'combat' | 'treasure' | 'shrine' | 'elite' | 'boss' | 'secret' | 'fountain';
   doors: { N: string | null; S: string | null; W: string | null; E: string | null };
   width: number;
   themeIdx: number;
   theme: RoomTheme;
   enemies: EnemyEntity[];
   crates: CrateEntity[];
+  traps: SpikeTrap[];
   loots: LootEntity[];
   torches: { x: number; y: number }[];
   visited: boolean;
@@ -327,9 +355,11 @@ export class DungeonEngine {
   private witchCd = 0;
   private witchDodges = 0;
   private shadowHasteT = 0;
+  private bannerBuffT = 0;
   private asuraShieldAcc = 0;
   private enemyKillsByType: Record<string, number> = {};
   private dissolves: DissolveGhost[] = [];
+  private ambientMotes: AmbientMote[] = [];
   private gpPrevBtns: boolean[] = [];
   private gpMoveX = 0;
   private gpMoveZ = 0;
@@ -339,8 +369,10 @@ export class DungeonEngine {
 
   // Scene layers
   private bgLayer = new Container();
+  private rayGfx = new Graphics();
   private worldLayer = new Container();
   private floorLayer = new Container();
+  private trapLayer = new Container();
   private gateLayer = new Container();
   private warnGfx = new Graphics();
   private zoneLayer = new Container();
@@ -348,6 +380,8 @@ export class DungeonEngine {
   private vfxLayer = new Container();
   private fxGfx = new Graphics();
   private floatLayer = new Container();
+  private fgLayer = new Container();
+  private weatherGfx = new Graphics();
   private overlayGfx = new Graphics();
 
   // Persistent sprites
@@ -506,6 +540,7 @@ export class DungeonEngine {
     this.worldLayer.addChild(
       this.floorLayer,
       this.brazierLayer,
+      this.trapLayer,
       this.gateLayer,
       this.warnGfx,
       this.zoneLayer,
@@ -514,17 +549,28 @@ export class DungeonEngine {
       this.fxGfx,
       this.floatLayer
     );
-    app.stage.addChild(this.bgLayer, this.worldLayer, this.overlayGfx);
+    app.stage.addChild(this.bgLayer, this.worldLayer, this.fgLayer, this.weatherGfx, this.overlayGfx);
     try {
       this.shaderFilter = new EclipseShaderFilter();
     } catch {
       this.shaderFilter = null;
     }
 
-    // Background parallax pair
+    // Background parallax pair + volumetric god-rays
     this.bgSprA = new Sprite(this.bundle.stageBgs['1']);
     this.bgSprB = new Sprite(this.bundle.stageBgs['1']);
-    this.bgLayer.addChild(this.bgSprA, this.bgSprB, this.bgTintGfx);
+    this.bgLayer.addChild(this.bgSprA, this.bgSprB, this.bgTintGfx, this.rayGfx);
+
+    // Seed ambient biome weather motes
+    this.ambientMotes = Array.from({ length: 42 }, () => ({
+      x: Math.random() * 1600,
+      y: Math.random() * 900,
+      vx: (Math.random() - 0.5) * 40,
+      vy: 20 + Math.random() * 55,
+      size: 2 + Math.random() * 3.5,
+      alpha: 0.25 + Math.random() * 0.55,
+      phase: Math.random() * Math.PI * 2,
+    }));
 
     // Floor + center rotating magic circle (2.5D flat perspective wrapper!)
     this.floorLayer.addChild(this.floorContainer);
@@ -714,19 +760,37 @@ export class DungeonEngine {
 
     const layouts: Record<string, { gx: number; gy: number; kind: RoomState['kind'] }[]> = {
       sanctum: [
-        { gx: 0, gy: 1, kind: 'start' }, { gx: 1, gy: 1, kind: 'combat' }, { gx: 1, gy: 0, kind: 'treasure' },
-        { gx: 2, gy: 1, kind: 'combat' }, { gx: 2, gy: 2, kind: 'shrine' }, { gx: 2, gy: 0, kind: 'elite' },
+        { gx: 0, gy: 1, kind: 'start' },
+        { gx: 1, gy: 1, kind: 'combat' },
+        { gx: 1, gy: 0, kind: 'treasure' },
+        { gx: 1, gy: 2, kind: 'fountain' },
+        { gx: 2, gy: 1, kind: 'combat' },
+        { gx: 2, gy: 0, kind: 'secret' },
+        { gx: 2, gy: 2, kind: 'shrine' },
         { gx: 3, gy: 1, kind: 'boss' },
       ],
       catacombs: [
-        { gx: 0, gy: 1, kind: 'start' }, { gx: 1, gy: 1, kind: 'combat' }, { gx: 1, gy: 0, kind: 'combat' },
-        { gx: 2, gy: 0, kind: 'treasure' }, { gx: 1, gy: 2, kind: 'shrine' }, { gx: 2, gy: 1, kind: 'elite' },
-        { gx: 2, gy: 2, kind: 'combat' }, { gx: 3, gy: 1, kind: 'boss' },
+        { gx: 0, gy: 1, kind: 'start' },
+        { gx: 0, gy: 2, kind: 'fountain' },
+        { gx: 1, gy: 1, kind: 'combat' },
+        { gx: 1, gy: 0, kind: 'combat' },
+        { gx: 2, gy: 0, kind: 'treasure' },
+        { gx: 1, gy: 2, kind: 'shrine' },
+        { gx: 2, gy: 1, kind: 'elite' },
+        { gx: 2, gy: 2, kind: 'secret' },
+        { gx: 3, gy: 1, kind: 'boss' },
       ],
       cathedral: [
-        { gx: 0, gy: 1, kind: 'start' }, { gx: 0, gy: 0, kind: 'treasure' }, { gx: 1, gy: 1, kind: 'combat' },
-        { gx: 1, gy: 0, kind: 'combat' }, { gx: 1, gy: 2, kind: 'combat' }, { gx: 2, gy: 0, kind: 'elite' },
-        { gx: 2, gy: 1, kind: 'elite' }, { gx: 2, gy: 2, kind: 'shrine' }, { gx: 3, gy: 1, kind: 'boss' },
+        { gx: 0, gy: 1, kind: 'start' },
+        { gx: 0, gy: 0, kind: 'treasure' },
+        { gx: 0, gy: 2, kind: 'fountain' },
+        { gx: 1, gy: 1, kind: 'combat' },
+        { gx: 1, gy: 0, kind: 'combat' },
+        { gx: 1, gy: 2, kind: 'combat' },
+        { gx: 2, gy: 0, kind: 'secret' },
+        { gx: 2, gy: 1, kind: 'elite' },
+        { gx: 2, gy: 2, kind: 'shrine' },
+        { gx: 3, gy: 1, kind: 'boss' },
       ],
     };
 
@@ -758,7 +822,16 @@ export class DungeonEngine {
     waveNum: number
   ): RoomState {
     const isBoss = spec.kind === 'boss';
-    const width = isBoss ? 1520 : 1460;
+    const width =
+      isBoss
+        ? 1640
+        : spec.kind === 'combat'
+        ? 1820
+        : spec.kind === 'elite'
+        ? 1720
+        : spec.kind === 'secret' || spec.kind === 'fountain' || spec.kind === 'shrine'
+        ? 1380
+        : 1460;
     const themeIdx = isBoss
       ? this.dungeonSpec.bossTheme
       : this.dungeonSpec.themes[(spec.gx + spec.gy + waveNum) % this.dungeonSpec.themes.length];
@@ -768,27 +841,53 @@ export class DungeonEngine {
 
     const enemies: EnemyEntity[] = [];
     const crates: CrateEntity[] = [];
+    const traps: SpikeTrap[] = [];
     const torches: { x: number; y: number }[] = [];
     for (let tx = 180; tx < width - 140; tx += 360) torches.push({ x: tx, y: Z_MIN });
 
     if (spec.kind === 'start') {
-      crates.push(this.createCrate(960, 430, 'supply'));
-      crates.push(this.createCrate(1060, 540, 'supply'));
+      crates.push(this.createCrate(860, 428, 'supply'));
+      crates.push(this.createCrate(1040, 548, 'crystal'));
+      crates.push(this.createCrate(640, 412, 'banner'));
     } else if (spec.kind === 'shrine') {
-      crates.push(this.createCrate(width * 0.5, Z_MID - 12, 'shrine'));
+      crates.push(this.createCrate(width * 0.5, Z_MID - 10, 'shrine'));
+      crates.push(this.createCrate(width * 0.26, 435, 'crystal'));
+      crates.push(this.createCrate(width * 0.74, 540, 'crystal'));
+    } else if (spec.kind === 'fountain') {
+      crates.push(this.createCrate(width * 0.5, Z_MID - 8, 'fountain'));
+      crates.push(this.createCrate(width * 0.28, 445, 'banner'));
+      crates.push(this.createCrate(width * 0.72, 545, 'supply'));
+    } else if (spec.kind === 'secret') {
+      crates.push(this.createCrate(width * 0.52, Z_MID - 6, 'chest'));
+      crates.push(this.createCrate(width * 0.30, 430, 'crystal'));
+      crates.push(this.createCrate(width * 0.72, 430, 'crystal'));
+      crates.push(this.createCrate(width * 0.68, 558, 'crystal'));
+      crates.push(this.createCrate(width * 0.38, 545, 'barrel'));
+      enemies.push(this.createEnemy('stalker', 580, 455, scaleHp, scaleDmg, false));
+      enemies.push(this.createEnemy('wraith', 960, 515, scaleHp, scaleDmg, true));
     } else if (spec.kind === 'treasure') {
       crates.push(this.createCrate(width * 0.62, Z_MID, 'chest'));
+      crates.push(this.createCrate(width * 0.42, 445, 'barrel'));
+      crates.push(this.createCrate(width * 0.80, 545, 'crystal'));
+      traps.push(this.createTrap(width * 0.46, 535, 0.8));
       enemies.push(this.createEnemy('stalker', 720, 425, scaleHp, scaleDmg, false));
       enemies.push(this.createEnemy('reaper', 1080, 520, scaleHp, scaleDmg, true));
     } else if (spec.kind === 'elite') {
-      crates.push(this.createCrate(340, 420, 'supply'));
-      enemies.push(this.createEnemy('heavy', 860, 480, scaleHp, scaleDmg, true));
-      enemies.push(this.createEnemy('reaper', 1120, 415, scaleHp, scaleDmg, true));
-      enemies.push(this.createEnemy('wraith', 1180, 555, scaleHp, scaleDmg, false));
+      crates.push(this.createCrate(340, 420, 'banner'));
+      crates.push(this.createCrate(780, 435, 'barrel'));
+      crates.push(this.createCrate(1240, 545, 'barrel'));
+      crates.push(this.createCrate(1420, 420, 'crystal'));
+      traps.push(this.createTrap(660, 515, 0.3));
+      traps.push(this.createTrap(1120, 455, 2.1));
+      enemies.push(this.createEnemy('heavy', 920, 480, scaleHp, scaleDmg, true));
+      enemies.push(this.createEnemy('reaper', 1220, 420, scaleHp, scaleDmg, true));
+      enemies.push(this.createEnemy('wraith', 1360, 555, scaleHp, scaleDmg, false));
       enemies.push(this.createEnemy('stalker', 680, 545, scaleHp, scaleDmg, false));
     } else if (spec.kind === 'boss') {
-      crates.push(this.createCrate(260, 425, 'supply'));
-      crates.push(this.createCrate(1260, 560, 'supply'));
+      crates.push(this.createCrate(300, 420, 'banner'));
+      crates.push(this.createCrate(520, 555, 'barrel'));
+      crates.push(this.createCrate(1280, 435, 'barrel'));
+      crates.push(this.createCrate(1340, 560, 'supply'));
       let bossKind: EnemyType = 'boss';
       if (this.dungeonSpec.id === 'catacombs') bossKind = 'boss_blade';
       else if (this.dungeonSpec.id === 'cathedral') bossKind = 'boss_archon';
@@ -796,13 +895,22 @@ export class DungeonEngine {
         const cycle = Math.floor((waveNum - 1) / 3) % 3;
         bossKind = cycle === 0 ? 'boss' : cycle === 1 ? 'boss_blade' : 'boss_archon';
       }
-      enemies.push(this.createEnemy(bossKind, 1060, Z_MID, scaleHp, scaleDmg, true));
+      enemies.push(this.createEnemy(bossKind, 1120, Z_MID, scaleHp, scaleDmg, true));
     } else {
-      crates.push(this.createCrate(420, 405, 'supply'));
-      const count = 4 + ((spec.gx + spec.gy) % 2);
-      const laneZs = [408, 462, 518, 568, 440, 545];
+      // Wide Tactical Combat Corridor (1820px) with Barrels, Spike Traps & Crystal Veins!
+      crates.push(this.createCrate(440, 412, 'supply'));
+      crates.push(this.createCrate(760, 540, 'barrel'));
+      crates.push(this.createCrate(1280, 432, 'barrel'));
+      crates.push(this.createCrate(1520, 552, 'crystal'));
+      if ((spec.gx + spec.gy) % 2 === 0) {
+        crates.push(this.createCrate(980, 412, 'banner'));
+      }
+      traps.push(this.createTrap(640, 468, 0.4));
+      traps.push(this.createTrap(1160, 522, 2.2));
+      const count = 5 + ((spec.gx + spec.gy) % 2);
+      const laneZs = [410, 464, 520, 568, 438, 545];
       for (let i = 0; i < count; i++) {
-        const ex = clamp(620 + i * 145 + (Math.random() - 0.5) * 45, 460, width - 220);
+        const ex = clamp(620 + i * 195 + (Math.random() - 0.5) * 50, 480, width - 220);
         const ez = laneZs[i % laneZs.length];
         const roll = (i + spec.gx + waveNum) % 4;
         const t: EnemyEntity['type'] = roll === 0 ? 'stalker' : roll === 1 ? 'wraith' : roll === 2 ? 'reaper' : 'heavy';
@@ -817,6 +925,7 @@ export class DungeonEngine {
       theme,
       enemies,
       crates,
+      traps,
       loots: [],
       torches,
       visited: spec.kind === 'start',
@@ -824,54 +933,136 @@ export class DungeonEngine {
     };
   }
 
+  private createTrap(x: number, z: number, phaseOffset: number): SpikeTrap {
+    const b = this.bundle!;
+    const root = new Container();
+    const glow = new Sprite(b.glowTex);
+    glow.anchor.set(0.5);
+    glow.width = 148;
+    glow.height = 84;
+    glow.tint = 0xff2442;
+    glow.blendMode = 'add';
+    glow.alpha = 0.08;
+    root.addChild(glow);
+
+    const spr = new Sprite(b.props.spike || b.props.gateFloor);
+    spr.anchor.set(0.5);
+    const w = 114;
+    spr.width = w;
+    spr.height = w * (spr.texture.height / Math.max(1, spr.texture.width));
+    spr.alpha = 0.86;
+    root.addChild(spr);
+
+    root.position.set(x, z);
+    return {
+      x,
+      z,
+      rX: 54,
+      rZ: 34,
+      phase: phaseOffset,
+      period: 4.85,
+      state: 'idle',
+      dmgCdPlayer: 0,
+      dmgCdEnemy: 0,
+      root,
+      spr,
+      glow,
+    };
+  }
+
   private createCrate(x: number, z: number, kind: CrateEntity['kind']): CrateEntity {
     const b = this.bundle!;
     const root = new Container();
-    const sh = new Graphics().ellipse(0, 3, 30, 9).fill({ color: 0x000000, alpha: 0.52 });
+    const sh = new Graphics().ellipse(0, 3, kind === 'fountain' || kind === 'shrine' ? 40 : 30, 9).fill({ color: 0x000000, alpha: 0.54 });
     root.addChild(sh);
 
     let circle: Sprite | undefined;
     let glow: Sprite | undefined;
-    if (kind === 'shrine') {
+    if (kind === 'shrine' || kind === 'fountain') {
       const wrap = new Container();
       wrap.scale.set(1, 0.36);
       circle = new Sprite(b.props.magicCircle);
       circle.anchor.set(0.5);
       circle.width = 168;
       circle.height = 168;
+      circle.tint = kind === 'fountain' ? 0x5cffd6 : 0x00e5ff;
       circle.blendMode = 'add';
       circle.alpha = 0.52;
       wrap.addChild(circle);
       root.addChild(wrap);
     }
-    if (kind === 'chest') {
+    if (kind === 'chest' || kind === 'barrel' || kind === 'crystal' || kind === 'banner' || kind === 'fountain') {
       glow = new Sprite(b.glowTex);
       glow.anchor.set(0.5);
-      glow.position.set(0, -34);
-      glow.width = glow.height = 128;
-      glow.tint = 0xffd166;
+      glow.position.set(0, -36);
+      glow.width = glow.height = kind === 'fountain' ? 148 : 118;
+      glow.tint =
+        kind === 'chest'
+          ? 0xffd166
+          : kind === 'barrel'
+          ? 0xff3858
+          : kind === 'crystal'
+          ? 0xc084fc
+          : kind === 'banner'
+          ? 0xff2442
+          : 0x38bdf8;
       glow.blendMode = 'add';
-      glow.alpha = 0.52;
+      glow.alpha = kind === 'barrel' ? 0.56 : 0.48;
       root.addChild(glow);
     }
 
-    const tex = kind === 'chest' ? b.props.chest : kind === 'shrine' ? b.props.shrine : b.props.urn;
+    const tex =
+      kind === 'chest'
+        ? b.props.chest
+        : kind === 'shrine'
+        ? b.props.shrine
+        : kind === 'barrel'
+        ? b.props.barrel || b.props.urn
+        : kind === 'fountain'
+        ? b.props.fountain || b.props.shrine
+        : kind === 'banner'
+        ? b.props.banner || b.props.brazier
+        : kind === 'crystal'
+        ? b.props.crystal || b.props.urn
+        : b.props.urn;
     const spr = new Sprite(tex);
     spr.anchor.set(0.5, 1);
-    const targetH = kind === 'shrine' ? 128 : kind === 'chest' ? 84 : 74;
+    const targetH =
+      kind === 'shrine'
+        ? 128
+        : kind === 'fountain'
+        ? 122
+        : kind === 'banner'
+        ? 132
+        : kind === 'chest'
+        ? 84
+        : kind === 'crystal'
+        ? 92
+        : kind === 'barrel'
+        ? 78
+        : 72;
     const sc = targetH / Math.max(1, tex.height);
     spr.scale.set(sc);
     spr.position.set(0, 8);
     root.addChild(spr);
 
-    if (kind !== 'supply') {
+    const labelMap: Partial<Record<CrateEntity['kind'], { text: string; fill: string }>> = {
+      chest: { text: '✨ 史诗宝箱 (斩击开启)', fill: '#ffd166' },
+      shrine: { text: '⛩️ 暗黑祭坛 (斩击赐福)', fill: '#00e5ff' },
+      fountain: { text: '💧 圣堂灵泉 (斩击回满)', fill: '#5cffd6' },
+      barrel: { text: '💥 爆裂魔晶桶', fill: '#ff6b81' },
+      banner: { text: '🚩 狂暴战旗 (+35% ATK)', fill: '#ff8fa3' },
+      crystal: { text: '💎 深渊晶脉', fill: '#d8b4fe' },
+    };
+    const lSpec = labelMap[kind];
+    if (lSpec) {
       const lbl = new Text({
-        text: kind === 'chest' ? '✨ 史诗宝箱 (斩击开启)' : '⛩️ 暗黑祭坛 (斩击赐福)',
+        text: lSpec.text,
         style: new TextStyle({
           fontFamily: '"PingFang SC", ui-monospace, sans-serif',
-          fontSize: 12,
+          fontSize: 11.5,
           fontWeight: '800',
-          fill: kind === 'chest' ? '#ffd166' : '#00e5ff',
+          fill: lSpec.fill,
           stroke: { color: '#040308', width: 3.5 },
         }),
       });
@@ -1040,6 +1231,7 @@ export class DungeonEngine {
       for (const e of this.room.enemies) this.entityLayer.removeChild(e.root);
       for (const c of this.room.crates) this.entityLayer.removeChild(c.root);
       for (const l of this.room.loots) this.entityLayer.removeChild(l.root);
+      for (const tr of this.room.traps) this.trapLayer.removeChild(tr.root);
     }
 
     // Clear transient projectiles / zones / warnings
@@ -1080,23 +1272,111 @@ export class DungeonEngine {
     const flTint = new Graphics()
       .rect(0, flTop, rm.width, flH + 120).fill({ color: rm.theme.tintHex, alpha: rm.theme.tintAlpha })
       .rect(0, flTop + flH - 4, rm.width, 160).fill({ color: 0x06050a });
+
+    // Rich Biome Floor Storytelling: Royal Carpet, Runic Energy Conduits & Stone Borders!
+    if (rm.theme.carpetHex) {
+      const cY = Z_MID - 44;
+      const cH = 88;
+      flTint
+        .rect(68, cY, rm.width - 136, cH).fill({ color: rm.theme.carpetHex, alpha: 0.62 })
+        .rect(68, cY + 4, rm.width - 136, 3).fill({ color: 0xffd166, alpha: 0.55 })
+        .rect(68, cY + cH - 7, rm.width - 136, 3).fill({ color: 0xffd166, alpha: 0.55 });
+    } else {
+      // Glowing biomechanical runic channels along upper/lower arena lanes
+      flTint
+        .rect(80, Z_MIN + 18, rm.width - 160, 2.5).fill({ color: rm.theme.runeHex, alpha: 0.34 })
+        .rect(80, Z_MAX - 16, rm.width - 160, 2.5).fill({ color: rm.theme.runeHex, alpha: 0.26 });
+      for (let rx = 240; rx < rm.width - 200; rx += 320) {
+        flTint
+          .moveTo(rx, Z_MIN + 18).lineTo(rx + 42, Z_MIN + 56)
+          .stroke({ color: rm.theme.runeHex, width: 1.8, alpha: 0.28 });
+      }
+    }
+    // Stone curb parapet along back ridge
+    flTint
+      .rect(0, flTop - 4, rm.width, 10).fill({ color: 0x090812, alpha: 0.85 })
+      .rect(0, flTop + 5, rm.width, 2).fill({ color: rm.theme.runeHex, alpha: 0.25 });
     this.floorContainer.addChild(flTint);
 
     // Center rotating gothic magic circle (flat 2.5D ellipse via wrapper scale!)
     if (this.centerCircle) {
       this.centerCircleWrap.position.set(rm.width * 0.5, Z_MID);
-      const rad = rm.kind === 'boss' ? 245 : 185;
+      const rad = rm.kind === 'boss' ? 255 : rm.kind === 'secret' ? 210 : 185;
       this.centerCircle.width = rad * 2;
       this.centerCircle.height = rad * 2;
       this.centerCircle.tint = rm.theme.runeHex;
-      this.centerCircle.alpha = rm.kind === 'boss' ? 0.55 : rm.kind === 'shrine' ? 0.44 : 0.24;
+      this.centerCircle.alpha = rm.kind === 'boss' ? 0.58 : rm.kind === 'shrine' || rm.kind === 'fountain' || rm.kind === 'secret' ? 0.48 : 0.26;
     }
 
-    // Braziers along Z_MIN
+    // Rich Architectural Setpieces along Z_MIN: Pillars, Fallen Angel Statues, Chandeliers & Braziers!
     this.brazierLayer.removeChildren().forEach((c) => c.destroy());
     const brTex = this.bundle.props.brazier;
+    const pilTex = this.bundle.props.pillar;
+    const statTex = this.bundle.props.statue;
+    const chanTex = this.bundle.props.chandelier;
+
+    // 1. Hanging Gothic Chandeliers from ceiling
+    if (chanTex) {
+      for (let cx = 320; cx < rm.width - 240; cx += 480) {
+        const ch = new Sprite(chanTex);
+        ch.anchor.set(0.5, 0);
+        const targetH = 175;
+        const sc = targetH / Math.max(1, chanTex.height);
+        ch.scale.set(sc);
+        ch.position.set(cx, Z_MIN - 315);
+        ch.alpha = 0.78;
+        const cg = new Sprite(this.bundle.glowTex);
+        cg.anchor.set(0.5);
+        cg.position.set(cx, Z_MIN - 188);
+        cg.width = cg.height = 170;
+        cg.tint = rm.theme.flameHex;
+        cg.blendMode = 'add';
+        cg.alpha = 0.24;
+        this.brazierLayer.addChild(cg, ch);
+      }
+    }
+
+    // 2. Cracked Gothic Obsidian Rune Pillars framing the back wall
+    if (pilTex) {
+      for (let px = 270; px < rm.width - 200; px += 410) {
+        if (rm.doors.N && Math.abs(px - rm.width * 0.5) < 150) continue;
+        const pSpr = new Sprite(pilTex);
+        pSpr.anchor.set(0.5, 1);
+        const ph = 248;
+        pSpr.scale.set(ph / Math.max(1, pilTex.height));
+        pSpr.position.set(px, Z_MIN + 6);
+        pSpr.alpha = 0.92;
+        const pg = new Sprite(this.bundle.glowTex);
+        pg.anchor.set(0.5);
+        pg.position.set(px, Z_MIN - 110);
+        pg.width = 96; pg.height = 190;
+        pg.tint = rm.theme.runeHex;
+        pg.blendMode = 'add';
+        pg.alpha = 0.22;
+        this.brazierLayer.addChild(pg, pSpr);
+      }
+    }
+
+    // 3. Monumental Fallen Angel Knight Statues flanking special rooms & Boss arenas!
+    if (statTex && (rm.kind === 'boss' || rm.kind === 'start' || rm.kind === 'shrine' || rm.kind === 'fountain' || rm.kind === 'elite')) {
+      const statueXs = rm.kind === 'boss'
+        ? [rm.width * 0.24, rm.width * 0.76]
+        : [rm.width * 0.32, rm.width * 0.68];
+      for (const sx of statueXs) {
+        if (rm.doors.N && Math.abs(sx - rm.width * 0.5) < 130) continue;
+        const st = new Sprite(statTex);
+        st.anchor.set(0.5, 1);
+        const sh = rm.kind === 'boss' ? 235 : 196;
+        st.scale.set(sh / Math.max(1, statTex.height));
+        st.position.set(sx, Z_MIN + 8);
+        st.alpha = 0.94;
+        this.brazierLayer.addChild(st);
+      }
+    }
+
+    // 4. Flickering Braziers along Z_MIN
     for (const tc of rm.torches) {
-      if (rm.doors.N && Math.abs(tc.x - rm.width * 0.5) < 110) continue;
+      if (rm.doors.N && Math.abs(tc.x - rm.width * 0.5) < 115) continue;
       const bh = 114;
       const bw = bh * (brTex.width / Math.max(1, brTex.height));
       const g = new Sprite(this.bundle.glowTex);
@@ -1105,7 +1385,7 @@ export class DungeonEngine {
       g.width = g.height = 158;
       g.tint = rm.theme.flameHex;
       g.blendMode = 'add';
-      g.alpha = 0.40;
+      g.alpha = 0.42;
       const br = new Sprite(brTex);
       br.anchor.set(0.5, 1);
       br.position.set(tc.x, tc.y + 8);
@@ -1114,9 +1394,25 @@ export class DungeonEngine {
       this.brazierLayer.addChild(g, br);
     }
 
+    // 5. Foreground Depth Parallax Layer (moody dark gothic pillars scrolling at 1.24x!)
+    this.fgLayer.removeChildren().forEach((c) => c.destroy());
+    if (pilTex) {
+      for (let fx = 280; fx < rm.width * 1.15; fx += 780) {
+        const fp = new Sprite(pilTex);
+        fp.anchor.set(0.5, 1);
+        const fh = 320;
+        fp.scale.set(fh / Math.max(1, pilTex.height));
+        fp.position.set(fx, Z_MAX + 150);
+        fp.tint = 0x161224;
+        fp.alpha = 0.34;
+        this.fgLayer.addChild(fp);
+      }
+    }
+
     this.rebuildGates();
 
-    // Attach room entities
+    // Attach room entities & periodic floor spike traps
+    for (const tr of rm.traps) this.trapLayer.addChild(tr.root);
     for (const c of rm.crates) if (!c.broken) this.entityLayer.addChild(c.root);
     for (const l of rm.loots) this.entityLayer.addChild(l.root);
     for (const e of rm.enemies) if (e.hp > 0) this.entityLayer.addChild(e.root);
@@ -1141,10 +1437,14 @@ export class DungeonEngine {
       this.cbs.onBgmMode?.('combat');
       if (rm.kind === 'treasure' && !rm.cleared) {
         this.cbs.onBanner('✨ 秘宝宝箱房 · 击溃守卫斩开史诗宝箱！');
+      } else if (rm.kind === 'secret') {
+        this.cbs.onBanner('💎 发现隐藏晶脉密室 · 击碎深渊晶脉掠夺海量强化石与史诗宝箱！');
+      } else if (rm.kind === 'fountain') {
+        this.cbs.onBanner('💧 圣堂灵泉圣殿 · 斩击灵泉恢复状态，点燃战旗获得狂暴加持！');
       } else if (rm.kind === 'shrine') {
         this.cbs.onBanner('⛩️ 暗黑祭坛 · 斩击祭坛获取史诗蚀界赐福！');
       } else if (rm.kind === 'elite' && !rm.cleared) {
-        this.cbs.onBanner('💀 精英守卫房 · 注意敌方金色霸体与地面红圈预警！');
+        this.cbs.onBanner('💀 精英守卫房 · 利用爆裂魔晶桶与地刺机关破敌！');
       }
     }
     this.pushHud(true);
@@ -1462,7 +1762,7 @@ export class DungeonEngine {
     const rankTier = this.getComboRank().tier;
     const sets = this.cfg.stats.sets;
     const asuraBerserk = sets.asura >= 4 && p.hp < p.maxHp * 0.55;
-    const atkMult = asuraBerserk ? 1.35 : 1.0;
+    const atkMult = (asuraBerserk ? 1.35 : 1.0) * (this.bannerBuffT > 0 ? 1.35 : 1.0);
 
     for (const e of this.room.enemies) {
       if (e.hp <= 0) continue;
@@ -1522,7 +1822,8 @@ export class DungeonEngine {
     const spLv = this.cfg.stats.skillLevels[slotIdx] || 1;
     const shadowMul = this.shadowHasteT > 0 ? 1.24 : 1.0;
     const asuraMul = this.cfg.stats.sets.asura >= 4 && this.p.hp < this.p.maxHp * 0.55 ? 1.25 : 1.0;
-    return this.mods.skillDmgMul * shadowMul * asuraMul * (1 + (spLv - 1) * 0.18);
+    const bannerMul = this.bannerBuffT > 0 ? 1.35 : 1.0;
+    return this.mods.skillDmgMul * shadowMul * asuraMul * bannerMul * (1 + (spLv - 1) * 0.18);
   }
 
   private getForgeTrailColor(): number | null {
@@ -1750,8 +2051,13 @@ export class DungeonEngine {
       if (Math.abs(cr.x - hitX) < rX && Math.abs(cr.z - hitZ) < rZ) {
         cr.broken = true;
         this.entityLayer.removeChild(cr.root);
-        playSfx('crit', this.cfg.audioEnabled);
-        this.spawnSparks(cr.x, cr.z - 26, cr.kind === 'chest' ? 0xffd166 : this.kit.hex, 14);
+        playSfx(cr.kind === 'barrel' ? 'ult' : cr.kind === 'fountain' || cr.kind === 'banner' ? 'epic' : 'crit', this.cfg.audioEnabled);
+        this.spawnSparks(
+          cr.x,
+          cr.z - 28,
+          cr.kind === 'chest' ? 0xffd166 : cr.kind === 'barrel' ? 0xff2442 : cr.kind === 'crystal' ? 0xc084fc : cr.kind === 'fountain' ? 0x5cffd6 : this.kit.hex,
+          cr.kind === 'barrel' ? 24 : 14
+        );
         if (cr.kind === 'shrine') {
           this.paused = true;
           this.p.hp = Math.min(this.p.maxHp, this.p.hp + Math.round(this.p.maxHp * 0.35));
@@ -1767,6 +2073,46 @@ export class DungeonEngine {
           this.spawnLoot(cr.x, cr.z, 'gear', 0, gear);
           this.spawnLoot(cr.x - 36, cr.z + 10, 'gold', 95);
           this.spawnLoot(cr.x + 36, cr.z - 10, 'shard', 10);
+        } else if (cr.kind === 'barrel') {
+          // Explosive Arcane Crystal Keg -> massive AoE chain blast!
+          this.shake = Math.max(this.shake, 20);
+          this.hitStop = 0.045;
+          this.triggerShaderPulse(0.92, 0.78, cr.x, cr.z - 34);
+          vibrate([22, 24, 34], this.cfg.hapticsEnabled);
+          this.spawnRing(cr.x, cr.z, 0xff3858, 240);
+          this.spawnVfx(cr.x, cr.z - 42, 'crimson', true, 1, 1.5, 0.52);
+          this.spawnFloat(cr.x, cr.z - 86, '💥 深渊魔晶引爆!', '#ff6b81', true);
+          for (const e of this.room.enemies) {
+            if (e.hp > 0 && Math.abs(e.x - cr.x) < 235 && Math.abs(e.z - cr.z) < 125) {
+              this.hitEnemy(e, Math.round(this.p.atk * 3.2), true, (e.x >= cr.x ? 1 : -1) * 320, 320, 48, false);
+              e.burnT = Math.max(e.burnT, 3.5);
+              if (e.hp <= 0) {
+                this.techScore += 65;
+                this.spawnFloat(e.x, e.z - 110, '🎯 爆桶击杀!', '#ffd43b', true);
+              }
+            }
+          }
+          // Chain-detonate neighboring barrels!
+          this.checkCrateHits(cr.x, cr.z, 210, 110);
+        } else if (cr.kind === 'fountain') {
+          const heal = Math.round(this.p.maxHp * 0.5);
+          this.p.hp = Math.min(this.p.maxHp, this.p.hp + heal);
+          this.p.mp = Math.min(this.p.maxMp, this.p.mp + 55);
+          this.p.energy = Math.min(100, this.p.energy + 30);
+          this.spawnRing(cr.x, cr.z, 0x5cffd6, 175);
+          this.spawnFloat(this.p.x, this.p.z - 92, `💧 圣堂灵泉 +${heal}HP +55MP`, '#5cffd6', true);
+          vibrate([12, 18, 12], this.cfg.hapticsEnabled);
+        } else if (cr.kind === 'banner') {
+          this.bannerBuffT = 12.0;
+          this.spawnRing(cr.x, cr.z, 0xff2442, 165);
+          this.spawnFloat(this.p.x, this.p.z - 92, '🚩 狂暴战旗激活 (+35% ATK · 12s)', '#ff6b81', true);
+          vibrate(18, this.cfg.hapticsEnabled);
+        } else if (cr.kind === 'crystal') {
+          this.spawnRing(cr.x, cr.z, 0xc084fc, 115);
+          this.spawnLoot(cr.x - 16, cr.z + 6, 'shard', 10);
+          this.spawnLoot(cr.x + 18, cr.z - 6, 'gold', 65);
+          this.spawnLoot(cr.x, cr.z + 12, 'mp_orb', 30);
+          this.spawnFloat(cr.x, cr.z - 72, '💎 采集深渊晶脉!', '#d8b4fe', false);
         } else {
           this.spawnLoot(cr.x, cr.z, Math.random() < 0.55 ? 'hp_orb' : 'mp_orb', 24);
           this.spawnLoot(cr.x + 18, cr.z + 6, 'gold', 30);
@@ -2338,6 +2684,7 @@ export class DungeonEngine {
       if (this.witchCritT > 0) this.witchCritT = Math.max(0, this.witchCritT - dt);
       if (this.witchCd > 0) this.witchCd = Math.max(0, this.witchCd - dt);
       if (this.shadowHasteT > 0) this.shadowHasteT = Math.max(0, this.shadowHasteT - dt);
+      if (this.bannerBuffT > 0) this.bannerBuffT = Math.max(0, this.bannerBuffT - dt);
       if (this.fxShock > 0) this.fxShock = Math.max(0, this.fxShock - dt * 1.9);
       if (this.fxChroma > 0) this.fxChroma = Math.max(0, this.fxChroma - dt * 3.1);
       if (this.zapFlash > 0) this.zapFlash = Math.max(0, this.zapFlash - dt * 2.2);
@@ -2413,7 +2760,7 @@ export class DungeonEngine {
           p.prevMoveSign = newSign;
           p.facing = newSign;
         }
-        const curSpd = p.speed + (this.shadowHasteT > 0 ? 48 : 0);
+        const curSpd = p.speed + (this.shadowHasteT > 0 ? 48 : 0) + (this.bannerBuffT > 0 ? 55 : 0);
         const accel = 1 - Math.exp(-dt * 20);
         p.vx = Math.abs(mx) > 0.05 ? lerp(p.vx, mx * curSpd, accel) : p.vx * Math.exp(-dt * 16);
         p.vz = Math.abs(mz) > 0.05 ? lerp(p.vz, mz * curSpd * 0.68, accel) : p.vz * Math.exp(-dt * 16);
@@ -2549,6 +2896,8 @@ export class DungeonEngine {
               p.energy = Math.min(100, p.energy + 3.5 * this.mods.energyMul);
             }
           }
+          // Skill zones can also detonate nearby explosive barrels & shatter crystals!
+          this.checkCrateHits(z.x, z.z, z.r * 0.85, z.zR * 0.85);
         }
         if (z.life <= 0) {
           this.zoneLayer.removeChild(z.circleWrap); z.circleWrap.destroy({ children: true });
@@ -2570,6 +2919,51 @@ export class DungeonEngine {
             this.damagePlayer(w.dmg, p.x >= w.x ? 1 : -1);
           }
           this.warnings.splice(i, 1);
+        }
+      }
+
+      // Periodic Dungeon Floor Spike Traps (Friendly-fire + Enemy Tactical Trap Kills!)
+      for (const tr of rm.traps) {
+        tr.phase = (tr.phase + eDt) % tr.period;
+        tr.dmgCdPlayer = Math.max(0, tr.dmgCdPlayer - dt);
+        tr.dmgCdEnemy = Math.max(0, tr.dmgCdEnemy - dt);
+        if (tr.phase < 2.8) {
+          tr.state = 'idle';
+          tr.spr.tint = 0x9aa4b2;
+          tr.glow.alpha = 0.06;
+        } else if (tr.phase < 3.75) {
+          tr.state = 'warn';
+          const pulse = 0.5 + 0.5 * Math.sin(this.timeSec * 24);
+          tr.spr.tint = 0xff922b;
+          tr.glow.tint = 0xff922b;
+          tr.glow.alpha = 0.25 + pulse * 0.38;
+        } else {
+          if (tr.state !== 'active') {
+            playSfx('slash', this.cfg.audioEnabled);
+            this.spawnSparks(tr.x, tr.z - 8, 0xff3858, 7);
+          }
+          tr.state = 'active';
+          tr.spr.tint = 0xff4d6d;
+          tr.glow.tint = 0xff2442;
+          tr.glow.alpha = 0.72;
+          if (tr.dmgCdPlayer <= 0 && Math.abs(p.x - tr.x) < tr.rX && Math.abs(p.z - tr.z) < tr.rZ && p.alt < 32) {
+            tr.dmgCdPlayer = 0.65;
+            this.damagePlayer(16, p.x >= tr.x ? 1 : -1);
+          }
+          if (tr.dmgCdEnemy <= 0) {
+            let hitAny = false;
+            for (const e of rm.enemies) {
+              if (e.hp > 0 && !isBossType(e.type) && Math.abs(e.x - tr.x) < tr.rX + 16 && Math.abs(e.z - tr.z) < tr.rZ + 12 && e.alt < 40) {
+                this.hitEnemy(e, Math.round(p.atk * 1.95), true, 0, 260, 22, false);
+                hitAny = true;
+                if (e.hp <= 0) {
+                  this.techScore += 70;
+                  this.spawnFloat(e.x, e.z - 98, '🎯 机关地形杀!', '#ffd43b', true);
+                }
+              }
+            }
+            if (hitAny) tr.dmgCdEnemy = 0.55;
+          }
         }
       }
 
@@ -3021,8 +3415,72 @@ export class DungeonEngine {
     }
     this.bgTintGfx.clear().rect(0, 0, viewW, viewH).fill({ color: rm.theme.tintHex, alpha: rm.theme.tintAlpha });
 
+    // 1b. Volumetric Diagonal God-Rays (Stained-Glass / Moonlight / Cyber Beams)
+    this.rayGfx.clear();
+    const rayDrift = Math.sin(this.timeSec * 0.45) * 28;
+    for (let r = 0; r < 4; r++) {
+      const bx = ((r * 380 - this.camX * worldScale * 0.22 + rayDrift + viewW * 2) % (viewW + 340)) - 170;
+      const topW = 55 + (r % 2) * 32;
+      const botW = topW * 2.15;
+      const skew = 165;
+      const a = rm.theme.rayAlpha * (0.72 + 0.28 * Math.sin(this.timeSec * 1.1 + r * 1.7));
+      this.rayGfx
+        .poly([bx, 0, bx + topW, 0, bx + topW + skew + botW * 0.3, viewH, bx + skew - botW * 0.3, viewH])
+        .fill({ color: rm.theme.rayHex, alpha: a });
+    }
+
     this.worldLayer.position.set(-this.camX * worldScale + sx, worldOffY + sy);
     this.worldLayer.scale.set(worldScale);
+
+    // 1c. Foreground Depth Parallax Layer (1.24x scroll speed for cinematic 2.5D depth!)
+    this.fgLayer.position.set(-this.camX * worldScale * 1.24 + sx * 1.3, worldOffY + sy * 1.2);
+    this.fgLayer.scale.set(worldScale);
+
+    // 1d. Dynamic Biome Ambient Weather Particles (Rain / Snow / Embers / Soul Wisps / Fireflies!)
+    this.weatherGfx.clear();
+    const wKind = rm.theme.weather;
+    for (const m of this.ambientMotes) {
+      if (wKind === 'cyber') {
+        m.x -= 95 * dtRaw;
+        m.y += 420 * dtRaw;
+      } else if (wKind === 'snow') {
+        m.x += (Math.sin(this.timeSec * 1.6 + m.phase) * 28 - 22) * dtRaw;
+        m.y += 58 * dtRaw;
+      } else if (wKind === 'ember' || wKind === 'crypt') {
+        m.x += Math.sin(this.timeSec * 2.2 + m.phase) * 34 * dtRaw;
+        m.y -= (wKind === 'ember' ? 76 : 42) * dtRaw;
+      } else if (wKind === 'jade') {
+        m.x += Math.cos(this.timeSec * 1.4 + m.phase) * 30 * dtRaw;
+        m.y += Math.sin(this.timeSec * 1.9 + m.phase) * 22 * dtRaw;
+      } else {
+        m.x -= 36 * dtRaw;
+        m.y += 48 * dtRaw;
+      }
+      if (m.x < -20) m.x = viewW + 20;
+      if (m.x > viewW + 20) m.x = -20;
+      if (m.y > viewH + 20) m.y = -20;
+      if (m.y < -20) m.y = viewH + 20;
+
+      if (wKind === 'cyber') {
+        this.weatherGfx
+          .moveTo(m.x, m.y)
+          .lineTo(m.x - 4, m.y + 18)
+          .stroke({ color: 0x00e5ff, width: 1.2, alpha: m.alpha * 0.48 });
+      } else {
+        const col =
+          wKind === 'snow'
+            ? 0xe0f2fe
+            : wKind === 'ember'
+            ? 0xff5a36
+            : wKind === 'crypt'
+            ? 0xd946ef
+            : wKind === 'jade'
+            ? 0x18f2a8
+            : 0xff6b81;
+        const pulseA = m.alpha * (0.55 + 0.45 * Math.sin(this.timeSec * 3.5 + m.phase));
+        this.weatherGfx.circle(m.x, m.y, m.size).fill({ color: col, alpha: pulseA });
+      }
+    }
 
     // 2. Rotate Center Circle & Shrine Circles
     if (this.centerCircle) this.centerCircle.rotation = this.timeSec * (rm.kind === 'boss' ? 0.35 : 0.14);
@@ -3312,7 +3770,14 @@ export class DungeonEngine {
     const alive = rm.enemies.filter((e) => e.hp > 0).length;
 
     const kindLabel: Record<RoomState['kind'], string> = {
-      start: '起始圣殿', combat: '魔物战区', treasure: '秘宝宝箱房', shrine: '暗黑祭坛', elite: '精英守卫房', boss: '领主王座',
+      start: '起始圣殿',
+      combat: '魔物战区',
+      treasure: '秘宝宝箱房',
+      shrine: '暗黑祭坛',
+      elite: '精英守卫房',
+      boss: '领主王座',
+      secret: '隐藏晶脉密室',
+      fountain: '圣堂灵泉殿',
     };
 
     this.cbs.onHudUpdate({
@@ -3372,8 +3837,10 @@ export class DungeonEngine {
       witchTime: this.witchT,
       bossPhase2: rm.enemies.some((e) => e.hp > 0 && isBossType(e.type) && e.phase2),
       shadowBuffT: this.shadowHasteT,
+      bannerBuffT: this.bannerBuffT,
       asuraBerserk: this.cfg.stats.sets.asura >= 4 && this.p.hp < this.p.maxHp * 0.55,
       gamepadConnected: this.gamepadConnected,
+      biomeName: rm.theme.name,
     });
   }
 }

@@ -97,7 +97,9 @@ export const ASSETS_MANIFEST = {
     "1": "./assets/stages/stage_1.jpg",
     "2": "./assets/stages/stage_2.jpg",
     "3": "./assets/stages/stage_3.jpg",
-    "4": "./assets/stages/stage_4.jpg"
+    "4": "./assets/stages/stage_4.jpg",
+    "5": "./assets/stages/stage_5.jpg",
+    "6": "./assets/stages/stage_6.jpg"
   },
   "vfx": {
     "cyber": "./assets/vfx/vfx_cyber.webp",
@@ -146,7 +148,15 @@ export const ASSETS_MANIFEST = {
     "projBoss": "./assets/props/prop_projBoss.webp",
     "projWisp": "./assets/props/prop_projWisp.webp",
     "magicCircle": "./assets/props/prop_magicCircle.webp",
-    "dummy": "./assets/props/prop_dummy.webp"
+    "dummy": "./assets/props/prop_dummy.webp",
+    "pillar": "./assets/props/prop_pillar.webp",
+    "statue": "./assets/props/prop_statue.webp",
+    "banner": "./assets/props/prop_banner.webp",
+    "barrel": "./assets/props/prop_barrel.webp",
+    "fountain": "./assets/props/prop_fountain.webp",
+    "spike": "./assets/props/prop_spike.webp",
+    "crystal": "./assets/props/prop_crystal.webp",
+    "chandelier": "./assets/props/prop_chandelier.webp"
   },
   "portraits": {
     "cyber": "./assets/portraits/portrait_cyber.jpg",
