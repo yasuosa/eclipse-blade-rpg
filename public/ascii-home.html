@@ -1,0 +1,2945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>R</title>
+  <link id="page-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050508'/%3E%3Crect x='2' y='2' width='60' height='60' rx='12' fill='none' stroke='%2300e5ff' stroke-width='2.5'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='ui-monospace,Consolas,monospace' font-weight='900' font-size='40'%3ER%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --accent: #00e5ff;
+      --accent-soft: rgba(0, 212, 245, 0.30);
+      --accent-border: rgba(84, 236, 255, 0.62);
+      --accent-glow: rgba(0, 210, 255, 0.32);
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030304;
+      color: rgba(232, 222, 228, 0.85);
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    main {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #030304;
+    }
+
+    #stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: crosshair;
+    }
+
+    /* Top-left poetic chapter header */
+    .chapter-head {
+      position: fixed;
+      top: 22px;
+      left: 26px;
+      z-index: 12;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: opacity 0.4s ease;
+    }
+
+    .chapter-index {
+      font-size: 10px;
+      letter-spacing: 0.26em;
+      color: var(--accent);
+      opacity: 0.94;
+      transition: color 0.35s ease;
+    }
+
+    .chapter-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: rgba(248, 244, 246, 0.94);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
+    }
+
+    .chapter-sub {
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      color: rgba(216, 206, 212, 0.56);
+    }
+
+    /* Top-right whisper micro-controls + 5s hairline progress */
+    .corner-tools {
+      position: fixed;
+      top: 20px;
+      right: 24px;
+      z-index: 14;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      opacity: 0.44;
+      transition: opacity 0.3s ease;
+    }
+
+    .corner-tools:hover,
+    .corner-tools:focus-within {
+      opacity: 0.98;
+    }
+
+    .tools-row {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .micro-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(6, 4, 8, 0.54);
+      color: rgba(236, 228, 232, 0.84);
+      font-family: inherit;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      padding: 4px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: border-color 0.22s ease, color 0.22s ease, background 0.22s ease;
+    }
+
+    .micro-btn:hover {
+      color: #ffffff;
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+
+    .micro-btn.active {
+      color: #ffffff;
+      border-color: var(--accent-border);
+    }
+
+    .cycle-track {
+      width: 142px;
+      height: 2px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .cycle-fill {
+      width: 0%;
+      height: 100%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      transition: background 0.3s ease;
+    }
+
+    /* Right-edge virtualized scroll rail */
+    .scroll-rail {
+      position: fixed;
+      right: 22px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 14;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 14px;
+      padding: 10px 4px;
+      transition: opacity 0.4s ease;
+    }
+
+    .rail-item {
+      appearance: none;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 2px;
+      color: rgba(235, 226, 230, 0.52);
+      font-family: inherit;
+    }
+
+    .rail-label {
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      opacity: 0;
+      transform: translateX(6px);
+      transition: opacity 0.25s ease, transform 0.25s ease, color 0.25s ease;
+      pointer-events: none;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+      white-space: nowrap;
+    }
+
+    .scroll-rail:hover .rail-label,
+    .rail-item.active .rail-label {
+      opacity: 0.72;
+      transform: translateX(0);
+    }
+
+    .rail-item:hover .rail-label,
+    .rail-item.active .rail-label {
+      opacity: 0.96;
+      color: #ffffff;
+    }
+
+    .rail-tick {
+      width: 2px;
+      height: 12px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.26);
+      transition: height 0.32s cubic-bezier(0.22, 1, 0.36, 1), background 0.32s ease, box-shadow 0.32s ease, width 0.25s ease;
+    }
+
+    .rail-item:hover .rail-tick {
+      height: 18px;
+      background: rgba(255, 255, 255, 0.72);
+    }
+
+    .rail-item.active .rail-tick {
+      width: 3px;
+      height: 30px;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent), 0 0 24px var(--accent-glow);
+    }
+
+    /* Whisper scroll cue (auto-fades permanently after first scroll) */
+    .scroll-cue {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%);
+      z-index: 12;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      opacity: 0.54;
+      transition: opacity 0.8s ease, transform 0.8s ease;
+    }
+
+    .scroll-cue.dismissed {
+      opacity: 0;
+      transform: translateX(-50%) translateY(8px);
+    }
+
+    .scroll-cue-text {
+      font-size: 10px;
+      letter-spacing: 0.24em;
+      color: rgba(235, 224, 230, 0.74);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+      white-space: nowrap;
+    }
+
+    .scroll-cue-line {
+      width: 1px;
+      height: 22px;
+      background: linear-gradient(to bottom, var(--accent), transparent);
+      animation: cueDrop 1.8s ease-in-out infinite;
+    }
+
+    @keyframes cueDrop {
+      0%   { transform: scaleY(0.2); transform-origin: top; opacity: 0.2; }
+      50%  { transform: scaleY(1);   transform-origin: top; opacity: 0.95; }
+      100% { transform: scaleY(0.2); transform-origin: bottom; opacity: 0.1; }
+    }
+
+    /* Drag & Drop custom portrait overlay */
+    .drop-overlay {
+      position: fixed;
+      inset: 18px;
+      z-index: 40;
+      border-radius: 16px;
+      border: 1.5px dashed var(--accent);
+      background: rgba(4, 6, 10, 0.88);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: none;
+      opacity: 0;
+      transform: scale(0.985);
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+
+    .drop-overlay.active {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .drop-title {
+      font-size: 15px;
+      letter-spacing: 0.22em;
+      color: #ffffff;
+    }
+
+    .drop-sub {
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      color: var(--accent);
+    }
+
+    /* Transient minimal toast (for snapshot / audio / custom upload feedback) */
+    .toast {
+      position: fixed;
+      left: 50%;
+      top: 24px;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 30;
+      pointer-events: none;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(8, 6, 12, 0.82);
+      border: 1px solid var(--accent-border);
+      color: #ffffff;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      box-shadow: 0 0 18px var(--accent-glow);
+      opacity: 0;
+      transition: opacity 0.28s ease, transform 0.28s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Bottom-left sleek Hero-Select CTA to breach into Eclipse Dungeon */
+    .enter-dungeon-btn {
+      position: fixed;
+      left: 26px;
+      bottom: 24px;
+      z-index: 15;
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-border);
+      background: rgba(7, 5, 10, 0.88);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      cursor: pointer;
+      box-shadow: 0 0 18px var(--accent-glow);
+      opacity: 0.72;
+      transition: opacity 0.25s ease, transform 0.2s ease, background 0.25s ease, box-shadow 0.25s ease, border-color 0.3s ease;
+    }
+
+    .enter-dungeon-btn:hover {
+      opacity: 1;
+      transform: translateY(-2px);
+      background: var(--accent-soft);
+      box-shadow: 0 0 28px var(--accent-glow);
+    }
+
+    .enter-dungeon-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    .chrome-hidden {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
+    @media (max-width: 720px) {
+      .chapter-head { top: 14px; left: 16px; }
+      .corner-tools { top: 14px; right: 14px; max-width: 68vw; }
+      .tools-row { gap: 4px; }
+      .micro-btn { font-size: 9px; padding: 3px 7px; }
+      .scroll-rail { right: 12px; gap: 10px; }
+      .rail-label { display: none; }
+    }
+
+    .comm-dock {
+      position: fixed;
+      left: 24px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 16;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      transition: opacity 0.35s ease;
+    }
+    .comm-dock-btn {
+      appearance: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 15px;
+      border-radius: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-left: 2.5px solid var(--accent);
+      background: rgba(7, 6, 13, 0.72);
+      color: rgba(244, 240, 248, 0.90);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      cursor: pointer;
+      transition: all 0.22s ease;
+    }
+    .comm-dock-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #ffffff;
+      transform: translateX(4px);
+      box-shadow: 0 0 22px var(--accent-glow);
+    }
+    .comm-dock-btn .cd-num {
+      font-size: 10px;
+      color: var(--accent);
+      font-weight: 900;
+    }
+    @media (max-width: 720px) {
+      .comm-dock { left: 12px; gap: 6px; }
+      .comm-dock-btn { padding: 7px 10px; font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="stage" aria-label="Interactive Anime ASCII Stage with Living Eyes, Synth Audio, Domain Expansion, Depth Clock, Snapshot and Drag-Drop">
+      Interactive Anime ASCII Stage. Please enable JavaScript and HTML5 Canvas to view.
+    </canvas>
+  </main>
+
+  <header class="chapter-head" id="chapter-head">
+    <span class="chapter-index" id="tag-index">01 / 04</span>
+    <span class="chapter-title" id="tag-title">CYBER // NEON</span>
+    <span class="chapter-sub" id="tag-sub">霓虹赛博 · 电光雨夜</span>
+  </header>
+
+  <div class="corner-tools" id="corner-tools" role="toolbar" aria-label="Minimal Display Controls">
+    <div class="tools-row">
+      <button class="micro-btn" id="btn-audio" title="开启/关闭合成电流与空间音效 (M)">静音</button>
+      <button class="micro-btn" id="btn-pure" title="一键隐藏所有菜单进入纯净动态壁纸模式 (H)">👁️ 纯净 [H]</button>
+      <span style="display:none">
+        <button class="micro-btn" id="btn-mode">1/4 纯 ASCII</button>
+        <button class="micro-btn active" id="btn-auto">5s 轮播</button>
+        <button class="micro-btn active" id="btn-clock">时钟</button>
+        <button class="micro-btn active" id="btn-scene">场景</button>
+        <button class="micro-btn" id="btn-density">2K</button>
+        <button class="micro-btn" id="btn-snap">截图</button>
+      </span>
+    </div>
+    <div class="cycle-track" id="cycle-track" aria-hidden="true">
+      <div class="cycle-fill" id="cycle-fill"></div>
+    </div>
+  </div>
+
+  <nav class="scroll-rail" id="scroll-rail" aria-label="Virtualized World Navigation"></nav>
+
+  <div class="scroll-cue" id="scroll-cue" aria-hidden="true">
+    <span class="scroll-cue-text">SCROLL 切世界 · 长按领域展开 · 拖入图片可自定义</span>
+    <span class="scroll-cue-line"></span>
+  </div>
+
+  <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+    <div class="drop-title">DROP ANIME PORTRAIT // 导入自定义立绘</div>
+    <div class="drop-sub">松开即可自动适配 4 阶模糊→清晰显影与电流卡断特效</div>
+  </div>
+
+  <button class="enter-dungeon-btn" id="btn-enter-dungeon" title="选定当前英雄踏入 5 层暗黑地牢 (Enter)">
+    <span class="enter-dungeon-dot"></span>
+    <span id="enter-dungeon-txt">⚔️ 选定此英雄 · 踏入地牢 [Enter]</span>
+  </button>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <nav class="comm-dock" id="comm-dock" aria-label="Commercial RPG Navigation">
+    <button class="comm-dock-btn" data-tab="dungeons"><span class="cd-num">01</span><span class="cd-txt">地下城副本大厅</span></button>
+    <button class="comm-dock-btn" data-tab="forge"><span class="cd-num">02</span><span class="cd-txt">装备与 +15 锻造</span></button>
+    <button class="comm-dock-btn" data-tab="skills"><span class="cd-num">03</span><span class="cd-txt">技能树 &amp; 演武馆</span></button>
+    <button class="comm-dock-btn" data-tab="heroes"><span class="cd-num">04</span><span class="cd-txt">英雄觉醒名录</span></button>
+  </nav>
+  <script>
+    (() => {
+      'use strict';
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const chapterHead = document.getElementById('chapter-head');
+      const cornerTools = document.getElementById('corner-tools');
+      const scrollRail = document.getElementById('scroll-rail');
+      const scrollCue = document.getElementById('scroll-cue');
+      const dropOverlay = document.getElementById('drop-overlay');
+      const toastEl = document.getElementById('toast');
+      const tagIndex = document.getElementById('tag-index');
+      const tagTitle = document.getElementById('tag-title');
+      const tagSub = document.getElementById('tag-sub');
+      const btnMode = document.getElementById('btn-mode');
+      const btnAuto = document.getElementById('btn-auto');
+      const btnAudio = document.getElementById('btn-audio');
+      const btnClock = document.getElementById('btn-clock');
+      const btnScene = document.getElementById('btn-scene');
+      const btnDensity = document.getElementById('btn-density');
+      const btnSnap = document.getElementById('btn-snap');
+      const cycleTrack = document.getElementById('cycle-track');
+      const cycleFill = document.getElementById('cycle-fill');
+      const btnEnterDungeon = document.getElementById('btn-enter-dungeon');
+      const enterDungeonTxt = document.getElementById('enter-dungeon-txt');
+      let inDungeon = false;
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+      }
+
+      // =====================================================================
+      // 1. Style Catalog (CYBER FIRST + dynamic 5th Custom Drag-Drop Slot)
+      // =====================================================================
+      const STYLE_ORDER = ['cyber', 'crimson', 'frost', 'jade'];
+      const MODE_ORDER = ['ascii', 'glitch', 'hybrid', 'anime'];
+      const MODE_LABELS = {
+        ascii:  '1/4 纯 ASCII',
+        glitch: '2/4 觉醒故障',
+        hybrid: '3/4 版画融合',
+        anime:  '4/4 原画舞台'
+      };
+      const AUTO_CYCLE_SEC = 5.0;
+      const ZAP_DURATION = 0.56;
+
+      const STYLES = {
+        cyber: {
+          id: 'cyber',
+          label: '霓虹赛博',
+          title: 'CYBER // NEON',
+          sub: '霓虹赛博 · 电光雨夜',
+          accentHex: '#00e5ff',
+          accentRGB: [0, 229, 255],
+          zapAltRGB: [255, 46, 147],
+          accentSoft: 'rgba(0, 212, 245, 0.30)',
+          accentBorder: 'rgba(84, 236, 255, 0.62)',
+          accentGlow: 'rgba(0, 210, 255, 0.32)',
+          glowSoft: 'rgba(0, 224, 255, ',
+          glowCore: 'rgba(225, 252, 255, ',
+          secondarySoft: 'rgba(255, 46, 147, ',
+          particleMode: 'matrix',
+          domainType: 'cyber',
+          runes: ['電', '脳', '零', '壱', '虹', '0', '1', '/'],
+          eyelidTop: '#cfd8df', eyelidMid: '#b5c0c9', eyelidDark: '#5b6772',
+          irisStops: ['#9cf8ff', '#00d8ff', '#006ca8', '#021526'],
+          irisAwaken: '#d8fdff',
+          irisFiber: 'rgba(130, 242, 255, ',
+          haloY: 0.35,
+          eyes: [
+            { cx: 0.3727, cy: 0.4605, rx: 0.0620, ry: 0.0195, irisR: 0.0255, side: -1 },
+            { cx: 0.6267, cy: 0.4605, rx: 0.0620, ry: 0.0195, irisR: 0.0255, side: 1 }
+          ],
+          solidBody(ux, uy) {
+            const dx = (ux - 0.50) / 0.32, dy = (uy - 0.41) / 0.32;
+            if (dx * dx + dy * dy < 1.0) return true;
+            if (uy >= 0.64 && uy <= 0.96 && Math.abs(ux - 0.50) < 0.24 + (uy - 0.64) * 0.72) return true;
+            return false;
+          },
+          accentScore(r, g, b) {
+            const cyan = (b > 110 && g > 90) ? (Math.min(g, b) - r) / 255 : 0;
+            const mag = (r > 130 && b > 100 && g < 95) ? (Math.min(r, b) - g) / 255 * 0.85 : 0;
+            return Math.max(cyan, mag);
+          },
+          palette: [
+            '#030305', '#061322', '#0b2540', '#123c63', '#19568a', '#1675b5',
+            '#0ca0db', '#00ccff', '#5ee6ff', '#b5f6ff',
+            '#5e758a', '#859eb4', '#aec3d6', '#d2e2ef', '#edf6fc', '#ffffff'
+          ]
+        },
+
+        crimson: {
+          id: 'crimson',
+          label: '绯红血月',
+          title: 'CRIMSON // ECLIPSE',
+          sub: '绯红血月 · 暗黑鸟居',
+          accentHex: '#ef1e3a',
+          accentRGB: [239, 30, 58],
+          zapAltRGB: [255, 215, 220],
+          accentSoft: 'rgba(220, 24, 48, 0.36)',
+          accentBorder: 'rgba(255, 82, 102, 0.62)',
+          accentGlow: 'rgba(215, 22, 46, 0.34)',
+          glowSoft: 'rgba(232, 24, 50, ',
+          glowCore: 'rgba(255, 225, 228, ',
+          particleMode: 'embers',
+          domainType: 'crimson',
+          runes: ['红', '蚀', '瞳', '影', '刻', '月', '/', '\\'],
+          eyelidTop: '#dbd1cf', eyelidMid: '#c2b3b2', eyelidDark: '#5c4649',
+          irisStops: ['#ff5c72', '#e61630', '#870918', '#1a0206'],
+          irisAwaken: '#ff9aa8',
+          irisFiber: 'rgba(255, 118, 134, ',
+          haloY: 0.41,
+          eyes: [
+            { cx: 0.3657, cy: 0.4638, rx: 0.0615, ry: 0.0185, irisR: 0.0245, side: -1 },
+            { cx: 0.6366, cy: 0.4640, rx: 0.0625, ry: 0.0185, irisR: 0.0245, side: 1 }
+          ],
+          solidBody(ux, uy) {
+            const dx = (ux - 0.50) / 0.31, dy = (uy - 0.41) / 0.32;
+            if (dx * dx + dy * dy < 1.0) return true;
+            if (uy >= 0.68 && uy <= 0.96 && Math.abs(ux - 0.50) < 0.19 + (uy - 0.68) * 0.58) return true;
+            return false;
+          },
+          accentScore(r, g, b) {
+            return (r > 72) ? (r - Math.max(g, b)) / 255 : 0;
+          },
+          palette: [
+            '#030304', '#1d0409', '#380710', '#580b18', '#7e1021', '#a8152a',
+            '#cf1730', '#ef1e3a', '#ff3652', '#ff7386',
+            '#7f6267', '#a78d91', '#cab8ba', '#e3d8d9', '#f4eeee', '#ffffff'
+          ]
+        },
+
+        frost: {
+          id: 'frost',
+          label: '苍白雪姬',
+          title: 'SILVER // FROST',
+          sub: '苍白雪姬 · 哥特月夜',
+          accentHex: '#f5be3b',
+          accentRGB: [245, 190, 59],
+          zapAltRGB: [210, 232, 255],
+          accentSoft: 'rgba(240, 184, 52, 0.30)',
+          accentBorder: 'rgba(255, 214, 108, 0.62)',
+          accentGlow: 'rgba(240, 184, 52, 0.30)',
+          glowSoft: 'rgba(245, 192, 68, ',
+          glowCore: 'rgba(255, 250, 234, ',
+          particleMode: 'snow',
+          domainType: 'frost',
+          runes: ['雪', '霜', '魄', '凛', '银', '月', '*', '+'],
+          eyelidTop: '#eeecef', eyelidMid: '#d5d2d8', eyelidDark: '#6e6a74',
+          irisStops: ['#fff0a8', '#f5b82e', '#9e5e08', '#241202'],
+          irisAwaken: '#fff8d1',
+          irisFiber: 'rgba(255, 224, 128, ',
+          haloY: 0.26,
+          eyes: [
+            { cx: 0.3929, cy: 0.4154, rx: 0.0560, ry: 0.0185, irisR: 0.0235, side: -1 },
+            { cx: 0.6059, cy: 0.4149, rx: 0.0560, ry: 0.0185, irisR: 0.0235, side: 1 }
+          ],
+          solidBody(ux, uy) {
+            const dx = (ux - 0.50) / 0.32, dy = (uy - 0.38) / 0.30;
+            if (dx * dx + dy * dy < 1.0) return true;
+            if (uy >= 0.58 && uy <= 0.99 && Math.abs(ux - 0.50) < 0.26 + (uy - 0.58) * 0.95) return true;
+            return false;
+          },
+          accentScore(r, g, b) {
+            return (r > 130 && g > 85) ? (Math.min(r, g * 1.15) - b) / 255 : 0;
+          },
+          palette: [
+            '#030304', '#16141a', '#282530', '#3f3b4a', '#595466', '#7a7388',
+            '#c98614', '#ebb028', '#ffd25c', '#fff0ad',
+            '#7d7a82', '#9f9da6', '#c2c0c9', '#dedde3', '#f2f1f5', '#ffffff'
+          ]
+        },
+
+        jade: {
+          id: 'jade',
+          label: '幽冥翠焰',
+          title: 'PHANTOM // JADE',
+          sub: '幽冥翠焰 · 和风志怪',
+          accentHex: '#18f2a8',
+          accentRGB: [24, 242, 168],
+          zapAltRGB: [185, 255, 232],
+          accentSoft: 'rgba(22, 232, 162, 0.28)',
+          accentBorder: 'rgba(92, 255, 200, 0.60)',
+          accentGlow: 'rgba(20, 235, 160, 0.30)',
+          glowSoft: 'rgba(24, 242, 168, ',
+          glowCore: 'rgba(228, 255, 244, ',
+          particleMode: 'wisps',
+          domainType: 'jade',
+          runes: ['幽', '冥', '翠', '焔', '魂', '霊', '/', '~'],
+          eyelidTop: '#d7dfd9', eyelidMid: '#b8c4bc', eyelidDark: '#4f5e56',
+          irisStops: ['#9effdf', '#18eb9e', '#087552', '#021c13'],
+          irisAwaken: '#d8fff2',
+          irisFiber: 'rgba(130, 255, 212, ',
+          haloY: 0.28,
+          eyes: [
+            { cx: 0.3906, cy: 0.4206, rx: 0.0540, ry: 0.0165, irisR: 0.0215, side: -1 },
+            { cx: 0.6076, cy: 0.4193, rx: 0.0540, ry: 0.0165, irisR: 0.0215, side: 1 }
+          ],
+          solidBody(ux, uy) {
+            const dx = (ux - 0.50) / 0.29, dy = (uy - 0.39) / 0.30;
+            if (dx * dx + dy * dy < 1.0) return true;
+            if (uy >= 0.60 && uy <= 0.99 && Math.abs(ux - 0.50) < 0.23 + (uy - 0.60) * 1.05) return true;
+            return false;
+          },
+          accentScore(r, g, b) {
+            return (g > 90) ? (g - r) / 255 : 0;
+          },
+          palette: [
+            '#030404', '#061a14', '#0b3025', '#124a39', '#196950', '#188a68',
+            '#14b384', '#18e0a0', '#63ffc9', '#bdffe6',
+            '#5d7870', '#839e96', '#acc4bd', '#d0e2dc', '#ebf5f2', '#ffffff'
+          ]
+        }
+      };
+
+      // =====================================================================
+      // 2. Zero-Dependency Web Audio Procedural Synth Engine
+      // =====================================================================
+      const audio = {
+        ctx: null,
+        enabled: false,
+        noiseBuf: null,
+        domainOsc: null,
+        domainGain: null
+      };
+
+      function ensureAudio() {
+        if (!audio.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return false;
+          audio.ctx = new AC();
+          // Prebuild 1.5s white noise buffer for electric arcs & spatial whoosh
+          const len = Math.floor(audio.ctx.sampleRate * 1.5);
+          audio.noiseBuf = audio.ctx.createBuffer(1, len, audio.ctx.sampleRate);
+          const d = audio.noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        }
+        if (audio.ctx.state === 'suspended') audio.ctx.resume();
+        return true;
+      }
+
+      function playElectricZapSound() {
+        if (!audio.enabled || !ensureAudio()) return;
+        const ac = audio.ctx;
+        const t0 = ac.currentTime;
+
+        // 3 asymmetric electric stutter bursts synchronized to visual "卡—卡断—滋啦"
+        const bursts = [
+          { off: 0.00, dur: 0.055, freq: 2600, gain: 0.14, buzz: 115 },
+          { off: 0.085, dur: 0.095, freq: 3400, gain: 0.22, buzz: 92 },
+          { off: 0.20, dur: 0.125, freq: 4400, gain: 0.26, buzz: 62 },
+          { off: 0.355, dur: 0.08, freq: 2900, gain: 0.13, buzz: 140 }
+        ];
+
+        for (const b of bursts) {
+          const src = ac.createBufferSource();
+          src.buffer = audio.noiseBuf;
+          const bp = ac.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(b.freq, t0 + b.off);
+          bp.frequency.exponentialRampToValueAtTime(b.freq * 0.45, t0 + b.off + b.dur);
+          bp.Q.value = 3.2;
+
+          const g = ac.createGain();
+          g.gain.setValueAtTime(0.001, t0 + b.off);
+          g.gain.linearRampToValueAtTime(b.gain, t0 + b.off + 0.008);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + b.off + b.dur);
+
+          src.connect(bp).connect(g).connect(ac.destination);
+          src.start(t0 + b.off, Math.random() * 0.5, b.dur + 0.01);
+
+          // Low sawtooth voltage arc crackle
+          const osc = ac.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(b.buzz, t0 + b.off);
+          osc.frequency.exponentialRampToValueAtTime(b.buzz * 0.55, t0 + b.off + b.dur);
+          const og = ac.createGain();
+          og.gain.setValueAtTime(b.gain * 0.28, t0 + b.off);
+          og.gain.exponentialRampToValueAtTime(0.001, t0 + b.off + b.dur);
+          osc.connect(og).connect(ac.destination);
+          osc.start(t0 + b.off);
+          osc.stop(t0 + b.off + b.dur + 0.01);
+        }
+      }
+
+      function playScrollWhoosh(dir) {
+        if (!audio.enabled || !ensureAudio()) return;
+        const ac = audio.ctx;
+        const t0 = ac.currentTime;
+
+        const src = ac.createBufferSource();
+        src.buffer = audio.noiseBuf;
+        const filt = ac.createBiquadFilter();
+        filt.type = 'bandpass';
+        filt.Q.value = 2.4;
+        filt.frequency.setValueAtTime(dir > 0 ? 180 : 540, t0);
+        filt.frequency.exponentialRampToValueAtTime(dir > 0 ? 640 : 140, t0 + 0.26);
+
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.11, t0 + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.30);
+
+        src.connect(filt).connect(g).connect(ac.destination);
+        src.start(t0, Math.random() * 0.4, 0.32);
+
+        // Deep sub-bass pulse
+        const sub = ac.createOscillator();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(dir > 0 ? 92 : 118, t0);
+        sub.frequency.exponentialRampToValueAtTime(44, t0 + 0.25);
+        const sg = ac.createGain();
+        sg.gain.setValueAtTime(0.09, t0);
+        sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+        sub.connect(sg).connect(ac.destination);
+        sub.start(t0);
+        sub.stop(t0 + 0.28);
+      }
+
+      function playWakeChime() {
+        if (!audio.enabled || !ensureAudio()) return;
+        const ac = audio.ctx;
+        const t0 = ac.currentTime;
+        const osc = ac.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(520, t0);
+        osc.frequency.exponentialRampToValueAtTime(780, t0 + 0.18);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.055, t0 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+        osc.connect(g).connect(ac.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.35);
+      }
+
+      function setDomainHum(active) {
+        if (!audio.enabled || !audio.ctx) return;
+        const ac = audio.ctx;
+        const now = ac.currentTime;
+        if (active && !audio.domainOsc) {
+          const osc = ac.createOscillator();
+          const osc2 = ac.createOscillator();
+          osc.type = 'sine';
+          osc2.type = 'triangle';
+          osc.frequency.value = 64;
+          osc2.frequency.value = 128.5;
+          const lp = ac.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 220;
+          const g = ac.createGain();
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(0.075, now + 0.25);
+          osc.connect(lp);
+          osc2.connect(lp);
+          lp.connect(g).connect(ac.destination);
+          osc.start(now);
+          osc2.start(now);
+          audio.domainOsc = [osc, osc2];
+          audio.domainGain = g;
+        } else if (!active && audio.domainOsc) {
+          const g = audio.domainGain;
+          const oscs = audio.domainOsc;
+          audio.domainOsc = null;
+          audio.domainGain = null;
+          try {
+            g.gain.cancelScheduledValues(now);
+            g.gain.setValueAtTime(g.gain.value, now);
+            g.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+            oscs.forEach((o) => o.stop(now + 0.2));
+          } catch {}
+        }
+      }
+
+      // =====================================================================
+      // 3. ASCII Ramps & Core State
+      // =====================================================================
+      const RAMP_MAIN  = " .':;-~=+*cvxzjrt/|()1?0OQZ8B&%#MW";
+      const RAMP_HATCH = " .':;/\\/\\*+=xX#%MW";
+      const RAMP_LIGHT = " .:-=+*#%W@M";
+      const RAMP_IRIS  = " .:*+xX0OQ8B%#MW@";
+      const ZAP_CHARS  = "█▓▒░#@%X/\\!|+=-";
+
+      const GLYPH_SET = Array.from(new Set(
+        (RAMP_MAIN + RAMP_HATCH + RAMP_LIGHT + RAMP_IRIS + " .'`/\\|_~^*+xX#MW@").split('')
+      ));
+      const GLYPH_INDEX = new Map(GLYPH_SET.map((ch, i) => [ch, i]));
+
+      const state = {
+        scrollPos: 0,
+        scrollTarget: 0,
+        scrollVel: 0,
+        lastWheelStepAt: 0,
+        snapTimer: null,
+        hasScrolled: false,
+        activeIndex: 0,
+
+        // Clarity evolution: ascii -> glitch -> hybrid -> anime -> next world
+        mode: 'ascii',
+        autoCycle: true,
+        cycleElapsed: 0,
+        zap: {
+          active: false,
+          t: 0,
+          swapped: false,
+          nextMode: 'glitch',
+          advanceWorld: false,
+          bolts: []
+        },
+
+        showScene: true,
+        showClock: true,
+        highDensity: false,
+        hudHidden: false,
+
+        // Pointer & Cursor Wind Physics
+        targetX: 0,
+        targetY: 0,
+        mouseX: 0,
+        mouseY: 0,
+        ptrNormX: 0.5,
+        ptrNormY: 0.5,
+        ptrVx: 0,
+        ptrVy: 0,
+        pointerActive: false,
+
+        // Living Presence: idle sleep / wake-up flare / eye-contact reaction
+        idleSec: 0,
+        windowBlurred: false,
+        sleepAmt: 0,
+        wakeFlash: 0,
+        eyeContactSec: 0,
+        eyeContactAmt: 0,
+        contactBlinked: false,
+
+        // Touch swipe
+        touchDown: false,
+        touchStartY: 0,
+        touchLastY: 0,
+        touchMoved: false,
+
+        // Hold Domain Expansion
+        holding: false,
+        domainAmt: 0,
+        awaken: 0,
+
+        // Natural blink
+        blink: 0,
+        blinkPhase: 0,
+        nextBlinkAt: performance.now() + 2600,
+
+        w: 0,
+        h: 0,
+        dpr: 1,
+        cellW: 7,
+        cellH: 10,
+        cols: 0,
+        rows: 0
+      };
+
+      function wrapIdx(n) {
+        const len = STYLE_ORDER.length;
+        return ((n % len) + len) % len;
+      }
+
+      function clamp(x, lo, hi) {
+        return x < lo ? lo : (x > hi ? hi : x);
+      }
+
+      // =====================================================================
+      // 4. Right-Edge Scroll Rail Builder (supports dynamic Custom 5th slot!)
+      // =====================================================================
+      function rebuildScrollRail() {
+        scrollRail.innerHTML = '';
+        STYLE_ORDER.forEach((id, idx) => {
+          const spec = STYLES[id];
+          const btn = document.createElement('button');
+          btn.className = 'rail-item' + (idx === state.activeIndex ? ' active' : '');
+          btn.dataset.index = String(idx);
+          btn.title = spec.label;
+          btn.innerHTML = `<span class="rail-label">${spec.label}</span><span class="rail-tick"></span>`;
+          btn.addEventListener('click', () => scrollToIndex(idx));
+          scrollRail.appendChild(btn);
+        });
+      }
+
+      // =====================================================================
+      // 5. Electric Stutter ("电流卡卡断") Generator & Overlay
+      // =====================================================================
+      function generateLightningBolts(count) {
+        const bolts = [];
+        for (let i = 0; i < count; i++) {
+          const horizontal = Math.random() < 0.72;
+          const pts = [];
+          const segs = 12 + Math.floor(Math.random() * 10);
+          if (horizontal) {
+            const baseY = 0.14 + Math.random() * 0.72;
+            const startX = Math.random() < 0.5 ? 0 : Math.random() * 0.35;
+            const endX = startX + 0.45 + Math.random() * 0.55;
+            for (let s = 0; s <= segs; s++) {
+              const f = s / segs;
+              pts.push({
+                x: startX + (endX - startX) * f,
+                y: baseY + (Math.random() - 0.5) * (s === 0 || s === segs ? 0.01 : 0.075)
+              });
+            }
+          } else {
+            const startX = 0.25 + Math.random() * 0.5;
+            const startY = 0.1 + Math.random() * 0.25;
+            const endX = startX + (Math.random() - 0.5) * 0.45;
+            const endY = startY + 0.45 + Math.random() * 0.35;
+            for (let s = 0; s <= segs; s++) {
+              const f = s / segs;
+              pts.push({
+                x: startX + (endX - startX) * f + (Math.random() - 0.5) * 0.06,
+                y: startY + (endY - startY) * f + (Math.random() - 0.5) * 0.03
+              });
+            }
+          }
+
+          const branches = [];
+          const bCount = 1 + Math.floor(Math.random() * 2);
+          for (let b = 0; b < bCount; b++) {
+            const origin = pts[2 + Math.floor(Math.random() * (pts.length - 4))];
+            const bPts = [{ x: origin.x, y: origin.y }];
+            let bx = origin.x, by = origin.y;
+            const dirX = (Math.random() - 0.5) * 0.18;
+            const dirY = (Math.random() - 0.5) * 0.16;
+            for (let k = 0; k < 4; k++) {
+              bx += dirX * (0.4 + Math.random() * 0.6);
+              by += dirY * (0.4 + Math.random() * 0.6);
+              bPts.push({ x: bx, y: by });
+            }
+            branches.push(bPts);
+          }
+
+          bolts.push({ pts, branches, alt: Math.random() < 0.35, width: 1.2 + Math.random() * 1.8 });
+        }
+        return bolts;
+      }
+
+      function triggerElectricModeSwitch(targetMode = null, advanceWorld = false) {
+        const curIdx = MODE_ORDER.indexOf(state.mode);
+        const isLastStage = curIdx === MODE_ORDER.length - 1;
+        const shouldAdvance = targetMode ? advanceWorld : (advanceWorld || isLastStage);
+        const nextMode = targetMode || MODE_ORDER[(curIdx + 1) % MODE_ORDER.length];
+
+        state.zap.active = true;
+        state.zap.t = 0;
+        state.zap.swapped = false;
+        state.zap.nextMode = nextMode;
+        state.zap.advanceWorld = shouldAdvance;
+        state.zap.bolts = generateLightningBolts(3);
+        state.cycleElapsed = 0;
+
+        playElectricZapSound();
+      }
+
+      function evalZapEnvelope(zt) {
+        if (!state.zap.active) {
+          return { intensity: 0, blackout: false, crtSlit: 0, arcAlpha: 0, tearAmp: 0, blocks: 0 };
+        }
+        const drop1 = zt >= 0.045 && zt < 0.078;
+        const drop2 = zt >= 0.175 && zt < 0.225;
+        const drop3 = zt >= 0.335 && zt < 0.365;
+        const crtSlit = (zt >= 0.185 && zt < 0.232) ? 1.0 : ((zt >= 0.340 && zt < 0.362) ? 0.55 : 0);
+        const blackout = drop1 || drop2 || drop3;
+
+        let intensity = 0;
+        if (zt < 0.24) {
+          intensity = clamp(0.45 + (zt / 0.24) * 0.55, 0, 1);
+        } else {
+          intensity = clamp(1 - (zt - 0.24) / (ZAP_DURATION - 0.24), 0, 1);
+          intensity = intensity * intensity * (zt < 0.38 ? 1.15 : 0.85);
+        }
+
+        const arcWindow = (zt >= 0.08 && zt < 0.18) || (zt >= 0.225 && zt < 0.335) || (zt >= 0.37 && zt < 0.45);
+        const arcAlpha = arcWindow ? clamp(intensity * 1.15, 0, 1) : 0;
+        const tearAmp = blackout ? 0 : intensity;
+        const blocks = arcWindow ? Math.ceil(intensity * 14) : 0;
+
+        return { intensity, blackout, crtSlit, arcAlpha, tearAmp, blocks };
+      }
+
+      function drawElectricStutterOverlay(env, spec, W, H, dpr) {
+        if (!state.zap.active) return;
+        const [r1, g1, b1] = spec.accentRGB;
+        const [r2, g2, b2] = spec.zapAltRGB || [255, 255, 255];
+
+        if (env.blackout) {
+          ctx.fillStyle = 'rgba(2, 2, 4, 0.90)';
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        if (env.tearAmp > 0.12) {
+          const stripCount = Math.floor(4 + env.tearAmp * 9);
+          for (let i = 0; i < stripCount; i++) {
+            const sy = Math.floor(Math.random() * H);
+            const sh = Math.floor((6 + Math.random() * 34) * dpr);
+            const dx = (Math.random() - 0.5) * 90 * dpr * env.tearAmp;
+            if (sy + sh < H) {
+              ctx.drawImage(canvas, 0, sy, W, sh, dx, sy, W, sh);
+            }
+          }
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.fillStyle = `rgba(${r1},${g1},${b1},${0.10 * env.tearAmp})`;
+          for (let i = 0; i < 6; i++) ctx.fillRect(0, Math.random() * H, W, (1 + Math.random() * 3) * dpr);
+          ctx.fillStyle = `rgba(${r2},${g2},${b2},${0.08 * env.tearAmp})`;
+          for (let i = 0; i < 4; i++) ctx.fillRect(0, Math.random() * H, W, (1 + Math.random() * 2.5) * dpr);
+          ctx.restore();
+        }
+
+        if (env.blocks > 0) {
+          ctx.save();
+          const fontSize = Math.round(13 * dpr);
+          ctx.font = `700 ${fontSize}px ui-monospace, monospace`;
+          for (let i = 0; i < env.blocks; i++) {
+            const bx = Math.random() * W;
+            const by = Math.random() * H;
+            const bw = (22 + Math.random() * 110) * dpr;
+            const bh = (8 + Math.random() * 16) * dpr;
+            const useAlt = Math.random() < 0.35;
+            ctx.fillStyle = useAlt
+              ? `rgba(${r2},${g2},${b2},${0.26 * env.intensity})`
+              : `rgba(${r1},${g1},${b1},${0.28 * env.intensity})`;
+            ctx.fillRect(bx, by, bw, bh);
+
+            let str = '';
+            const nCh = Math.max(2, Math.floor(bw / (fontSize * 0.62)));
+            for (let k = 0; k < nCh; k++) str += ZAP_CHARS[Math.floor(Math.random() * ZAP_CHARS.length)];
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.82 * env.intensity})`;
+            ctx.fillText(str, bx + 2, by + bh * 0.78);
+          }
+          ctx.restore();
+        }
+
+        if (env.arcAlpha > 0.05) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          for (const bolt of state.zap.bolts) {
+            const colStr = bolt.alt ? `${r2},${g2},${b2}` : `${r1},${g1},${b1}`;
+            const strokePath = (pts, jitter) => {
+              ctx.beginPath();
+              for (let i = 0; i < pts.length; i++) {
+                const px = pts[i].x * W + (Math.random() - 0.5) * jitter;
+                const py = pts[i].y * H + (Math.random() - 0.5) * jitter;
+                if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+              }
+              ctx.stroke();
+            };
+
+            ctx.strokeStyle = `rgba(${colStr},${0.55 * env.arcAlpha})`;
+            ctx.lineWidth = bolt.width * 5.2 * dpr;
+            ctx.shadowColor = `rgba(${colStr},0.9)`;
+            ctx.shadowBlur = 18 * dpr;
+            strokePath(bolt.pts, 10 * dpr);
+
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = `rgba(255,255,255,${0.95 * env.arcAlpha})`;
+            ctx.lineWidth = bolt.width * 1.15 * dpr;
+            strokePath(bolt.pts, 4 * dpr);
+
+            ctx.strokeStyle = `rgba(${colStr},${0.75 * env.arcAlpha})`;
+            ctx.lineWidth = bolt.width * 0.95 * dpr;
+            for (const br of bolt.branches) strokePath(br, 6 * dpr);
+          }
+          ctx.restore();
+        }
+
+        if (env.crtSlit > 0) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const slitY = H * (0.48 + (Math.random() - 0.5) * 0.06);
+          const slitH = (2.5 + env.crtSlit * 3.5) * dpr;
+          const g = ctx.createLinearGradient(0, slitY - 34 * dpr, 0, slitY + 34 * dpr);
+          g.addColorStop(0, 'rgba(0,0,0,0)');
+          g.addColorStop(0.45, `rgba(${r1},${g1},${b1},${0.55 * env.crtSlit})`);
+          g.addColorStop(0.50, `rgba(255,255,255,${0.96 * env.crtSlit})`);
+          g.addColorStop(0.55, `rgba(${r1},${g1},${b1},${0.55 * env.crtSlit})`);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, slitY - 34 * dpr, W, 68 * dpr);
+          ctx.fillStyle = `rgba(255,255,255,${0.95 * env.crtSlit})`;
+          ctx.fillRect(0, slitY - slitH * 0.5, W, slitH);
+          ctx.restore();
+        }
+      }
+
+      // =====================================================================
+      // 6. Per-World Hold Domain Expansion VFX ("长按领域展开")
+      // =====================================================================
+      function drawDomainExpansion(spec, amt, timeSec, W, H, dpr, rect) {
+        if (amt <= 0.02) return;
+        const [r1, g1, b1] = spec.accentRGB;
+        const [r2, g2, b2] = spec.zapAltRGB || [255, 255, 255];
+
+        ctx.save();
+        if (spec.domainType === 'cyber') {
+          // Cyber: Neural Sync HUD Brackets + Rotating Biometric Reticle + Hex Stream
+          ctx.globalCompositeOperation = 'screen';
+          const pad = 34 * dpr;
+          const arm = 36 * dpr;
+          ctx.strokeStyle = `rgba(${r1},${g1},${b1},${0.78 * amt})`;
+          ctx.lineWidth = 1.6 * dpr;
+
+          // 4 precision corner brackets
+          const corners = [
+            [pad, pad, 1, 1], [W - pad, pad, -1, 1],
+            [pad, H - pad, 1, -1], [W - pad, H - pad, -1, -1]
+          ];
+          for (const [cx, cy, sx, sy] of corners) {
+            ctx.beginPath();
+            ctx.moveTo(cx + sx * arm, cy);
+            ctx.lineTo(cx, cy);
+            ctx.lineTo(cx, cy + sy * arm);
+            ctx.stroke();
+          }
+
+          // Rotating hairline biometric ring centered on character's eyes
+          const rx = rect ? rect.px0 + rect.targetW * 0.5 : W * 0.5;
+          const ry = rect ? rect.py0 + rect.targetH * 0.46 : H * 0.46;
+          const rad = Math.min(W, H) * (0.28 + (1 - amt) * 0.06);
+          ctx.save();
+          ctx.translate(rx, ry);
+          ctx.rotate(timeSec * 0.45);
+          ctx.setLineDash([16 * dpr, 10 * dpr, 4 * dpr, 10 * dpr]);
+          ctx.strokeStyle = `rgba(${r1},${g1},${b1},${0.45 * amt})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.rotate(-timeSec * 0.9);
+          ctx.setLineDash([6 * dpr, 14 * dpr]);
+          ctx.strokeStyle = `rgba(${r2},${g2},${b2},${0.38 * amt})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad * 1.14, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Live neural sync telemetry text
+          const syncPct = (94.2 + Math.sin(timeSec * 7.1) * 5.2 + amt * 0.5).toFixed(1);
+          const hexCode = Math.floor((timeSec * 997) % 65535).toString(16).toUpperCase().padStart(4, '0');
+          ctx.font = `600 ${Math.round(10 * dpr)}px ui-monospace, monospace`;
+          ctx.fillStyle = `rgba(${r1},${g1},${b1},${0.82 * amt})`;
+          ctx.fillText(`NEURAL_SYNC // ${syncPct}%   SIG:0x${hexCode}`, pad + 10 * dpr, H - pad - 10 * dpr);
+          ctx.fillStyle = `rgba(${r2},${g2},${b2},${0.75 * amt})`;
+          ctx.fillText(`OPTIC_LOCK [ACTIVE]`, W - pad - 135 * dpr, H - pad - 10 * dpr);
+        } else if (spec.domainType === 'crimson') {
+          // Crimson: Dark-Manga Radial Speedlines (漫画集中线) + Swelling Blood Eclipse
+          const cx = W * 0.5;
+          const cy = H * 0.46;
+          const maxR = Math.hypot(W, H) * 0.68;
+          const innerR = Math.min(W, H) * (0.28 + (1 - amt) * 0.12);
+
+          ctx.globalCompositeOperation = 'screen';
+          for (let i = 0; i < 64; i++) {
+            const ang = (i / 64) * Math.PI * 2 + Math.sin(timeSec * 12 + i * 3.1) * 0.012;
+            const rStart = innerR * (0.85 + ((i * 19) % 10) * 0.045);
+            const thick = (i % 3 === 0 ? 2.4 : 1.0) * dpr;
+            ctx.strokeStyle = i % 5 === 0
+              ? `rgba(255, 225, 228, ${0.26 * amt})`
+              : `rgba(${r1},${g1},${b1},${0.36 * amt})`;
+            ctx.lineWidth = thick;
+            ctx.beginPath();
+            ctx.moveTo(cx + Math.cos(ang) * rStart, cy + Math.sin(ang) * rStart);
+            ctx.lineTo(cx + Math.cos(ang) * maxR, cy + Math.sin(ang) * maxR);
+            ctx.stroke();
+          }
+        } else if (spec.domainType === 'frost') {
+          // Frost: Crystalline Ice Vignette + Branching Frost Needles from Corners
+          ctx.globalCompositeOperation = 'screen';
+          const frostVig = ctx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.26, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+          frostVig.addColorStop(0, 'rgba(220,238,255,0)');
+          frostVig.addColorStop(0.68, `rgba(205,228,255,${0.08 * amt})`);
+          frostVig.addColorStop(1, `rgba(235,246,255,${0.34 * amt})`);
+          ctx.fillStyle = frostVig;
+          ctx.fillRect(0, 0, W, H);
+
+          // Delicate branching crystalline needles growing inward from the 4 corners
+          const origins = [
+            [0, 0, 0.78], [W, 0, 2.35], [0, H, -0.78], [W, H, -2.35]
+          ];
+          ctx.strokeStyle = `rgba(232,244,255,${0.48 * amt})`;
+          ctx.lineWidth = 1.1 * dpr;
+          for (const [ox, oy, baseAng] of origins) {
+            for (let k = -2; k <= 2; k++) {
+              const ang = baseAng + k * 0.24;
+              const len = Math.min(W, H) * (0.14 + (2 - Math.abs(k)) * 0.05) * amt;
+              const ex = ox + Math.cos(ang) * len;
+              const ey = oy + Math.sin(ang) * len;
+              ctx.beginPath();
+              ctx.moveTo(ox, oy);
+              ctx.lineTo(ex, ey);
+              // Crystal side spurs
+              for (const frac of [0.45, 0.72]) {
+                const mx = ox + Math.cos(ang) * len * frac;
+                const my = oy + Math.sin(ang) * len * frac;
+                const spur = len * 0.26;
+                ctx.moveTo(mx, my);
+                ctx.lineTo(mx + Math.cos(ang + 0.65) * spur, my + Math.sin(ang + 0.65) * spur);
+                ctx.moveTo(mx, my);
+                ctx.lineTo(mx + Math.cos(ang - 0.65) * spur, my + Math.sin(ang - 0.65) * spur);
+              }
+              ctx.stroke();
+            }
+          }
+        } else {
+          // Jade (and Custom): 6 Orbiting 3D Spirit-Fire Lanterns (鬼火阵)
+          ctx.globalCompositeOperation = 'screen';
+          const cx = W * 0.5;
+          const cy = H * 0.50;
+          const orbitRx = Math.min(W, H) * 0.36;
+          const orbitRy = Math.min(W, H) * 0.14;
+          for (let i = 0; i < 6; i++) {
+            const ang = timeSec * 1.15 + (i / 6) * Math.PI * 2;
+            const ox = cx + Math.cos(ang) * orbitRx;
+            const oy = cy + Math.sin(ang) * orbitRy - Math.sin(timeSec * 2.4 + i) * 14 * dpr;
+            const depth = 0.65 + 0.35 * Math.sin(ang);
+            const rad = (14 + 10 * depth) * dpr * amt;
+
+            const g = ctx.createRadialGradient(ox, oy, 0, ox, oy - rad * 0.5, rad * 2.4);
+            g.addColorStop(0, `rgba(240,255,248,${0.95 * amt * depth})`);
+            g.addColorStop(0.32, `rgba(${r1},${g1},${b1},${0.78 * amt * depth})`);
+            g.addColorStop(1, `rgba(${r1},${g1},${b1},0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.ellipse(ox, oy - rad * 0.35, rad * 1.4, rad * 2.3, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // 7. Depth-Layered Backlit Clock (Drawn BEHIND Character, IN FRONT of Backdrop!)
+      // =====================================================================
+      function drawDepthClock(spec, W, H, dpr, parallaxX, parallaxY) {
+        if (!state.showClock) return;
+        const nowD = new Date();
+        const hh = String(nowD.getHours()).padStart(2, '0');
+        const mm = String(nowD.getMinutes()).padStart(2, '0');
+        const ss = String(nowD.getSeconds()).padStart(2, '0');
+        const dateStr = `${nowD.getFullYear()}.${String(nowD.getMonth() + 1).padStart(2, '0')}.${String(nowD.getDate()).padStart(2, '0')}`;
+
+        const [r1, g1, b1] = spec.accentRGB;
+        const cx = W * 0.5 - parallaxX * W * 0.008;
+        const cy = H * 0.25 - parallaxY * H * 0.006;
+
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        // Huge sculptural light-weight numerals behind the character's hair silhouette
+        const clockSize = Math.round(Math.min(W * 0.21, H * 0.24));
+        ctx.font = `200 ${clockSize}px "Segoe UI", "Helvetica Neue", system-ui, ui-sans-serif, sans-serif`;
+        ctx.fillStyle = `rgba(255, 255, 255, ${state.mode === 'ascii' ? 0.09 : 0.16})`;
+        ctx.shadowColor = `rgba(${r1},${g1},${b1},0.35)`;
+        ctx.shadowBlur = 28 * dpr;
+        ctx.fillText(`${hh}:${mm}`, cx, cy);
+
+        // Delicate hairline seconds & date right above
+        ctx.shadowBlur = 0;
+        const subSize = Math.round(Math.max(10 * dpr, clockSize * 0.085));
+        ctx.font = `500 ${subSize}px ui-monospace, monospace`;
+        ctx.fillStyle = `rgba(${r1},${g1},${b1},0.48)`;
+        ctx.fillText(`${dateStr}  ·  ${ss}`, cx, cy - clockSize * 0.56);
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // 8. Cached Buffers, Matting & Custom Drag-Drop Portrait Loader
+      // =====================================================================
+      const assetCache = {};
+
+      function makePortraitSlot() {
+        const live = document.createElement('canvas');
+        live.width = 648;
+        live.height = 864;
+        const sample = document.createElement('canvas');
+        sample.width = 240;
+        sample.height = 320;
+        return {
+          live,
+          lctx: live.getContext('2d', { willReadFrequently: true }),
+          sample,
+          sctx: sample.getContext('2d', { willReadFrequently: true }),
+          pixels: null
+        };
+      }
+
+      const slotA = makePortraitSlot();
+      const slotB = makePortraitSlot();
+      const SAMPLE_W = 240;
+      const SAMPLE_H = 320;
+
+      let atlasCellW = 10;
+      let atlasCellH = 14;
+
+      function buildAtlasForStyle(spec) {
+        const a = document.createElement('canvas');
+        const palette = spec.palette;
+        a.width = GLYPH_SET.length * atlasCellW;
+        a.height = palette.length * atlasCellH;
+        const g = a.getContext('2d');
+        const fontSize = Math.max(7, Math.round(atlasCellH * 0.98));
+        g.font = `700 ${fontSize}px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+
+        for (let ci = 0; ci < palette.length; ci++) {
+          g.fillStyle = palette[ci];
+          const cy = ci * atlasCellH + atlasCellH * 0.54;
+          for (let gi = 0; gi < GLYPH_SET.length; gi++) {
+            const ch = GLYPH_SET[gi];
+            if (ch === ' ') continue;
+            g.fillText(ch, gi * atlasCellW + atlasCellW * 0.5, cy);
+          }
+        }
+        return a;
+      }
+
+      function rebuildAllAtlases() {
+        atlasCellW = Math.max(5, Math.round(state.cellW * state.dpr));
+        atlasCellH = Math.max(7, Math.round(state.cellH * state.dpr));
+        for (const id of STYLE_ORDER) {
+          if (assetCache[id]) {
+            assetCache[id].atlas = buildAtlasForStyle(STYLES[id]);
+          }
+        }
+      }
+
+      function buildMattedCanvas(img, styleSpec, isCustomUpload = false) {
+        const pw = 648, ph = 864;
+        const c = document.createElement('canvas');
+        c.width = pw;
+        c.height = ph;
+        const g = c.getContext('2d');
+
+        // Aspect-fit uploaded arbitrary images cleanly inside 648x864
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const scale = Math.min(pw / iw, ph / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        const dx = (pw - dw) * 0.5;
+        const dy = (ph - dh) * 0.5;
+        g.clearRect(0, 0, pw, ph);
+        g.drawImage(img, dx, dy, dw, dh);
+
+        if (isCustomUpload) {
+          // Soft radial/edge vignette fade so ANY uploaded anime portrait blends seamlessly!
+          const imgData = g.getImageData(0, 0, pw, ph);
+          const data = imgData.data;
+          // Sample corner pixel to detect near-uniform dark/light background
+          const bgR = data[0], bgG = data[1], bgB = data[2];
+          const hasDarkBg = bgR < 32 && bgG < 32 && bgB < 36;
+          for (let y = 0; y < ph; y++) {
+            const vy = (y / ph - 0.48) / 0.50;
+            const botFade = y > ph * 0.82 ? Math.max(0, 1 - (y - ph * 0.82) / (ph * 0.17)) : 1;
+            for (let x = 0; x < pw; x++) {
+              const vx = (x / pw - 0.50) / 0.48;
+              const o = (y * pw + x) * 4;
+              if (data[o + 3] === 0) continue;
+              const r = Math.hypot(vx, vy);
+              let edgeMask = r > 0.78 ? Math.max(0, 1 - (r - 0.78) / 0.26) : 1;
+              if (hasDarkBg && data[o] < 18 && data[o + 1] < 18 && data[o + 2] < 22 && r > 0.62) {
+                edgeMask *= 0.12;
+              }
+              data[o + 3] = Math.round(data[o + 3] * edgeMask * botFade);
+            }
+          }
+          g.putImageData(imgData, 0, 0);
+          return c;
+        }
+
+        const imgData = g.getImageData(0, 0, pw, ph);
+        const data = imgData.data;
+        const total = pw * ph;
+        const visited = new Uint8Array(total);
+        const isBg = new Uint8Array(total);
+        const queue = new Int32Array(total);
+        let qHead = 0, qTail = 0;
+
+        function trySeed(x, y) {
+          const idx = y * pw + x;
+          if (visited[idx] || styleSpec.solidBody(x / pw, y / ph)) return;
+          const o = idx * 4;
+          if (data[o] < 22 && data[o + 1] < 22 && data[o + 2] < 24) {
+            visited[idx] = 1; isBg[idx] = 1; queue[qTail++] = idx;
+          }
+        }
+
+        for (let x = 0; x < pw; x++) { trySeed(x, 0); trySeed(x, ph - 1); }
+        for (let y = 0; y < ph; y++) { trySeed(0, y); trySeed(pw - 1, y); }
+
+        while (qHead < qTail) {
+          const idx = queue[qHead++];
+          const x = idx % pw;
+          const y = (idx - x) / pw;
+          const neighbors = [
+            x > 0 ? idx - 1 : -1,
+            x + 1 < pw ? idx + 1 : -1,
+            y > 0 ? idx - pw : -1,
+            y + 1 < ph ? idx + pw : -1
+          ];
+          for (let k = 0; k < 4; k++) {
+            const ni = neighbors[k];
+            if (ni < 0 || visited[ni]) continue;
+            const nx = ni % pw;
+            const ny = (ni - nx) / pw;
+            if (styleSpec.solidBody(nx / pw, ny / ph)) continue;
+            const o = ni * 4;
+            if (data[o] < 20 && data[o + 1] < 20 && data[o + 2] < 22) {
+              visited[ni] = 1; isBg[ni] = 1; queue[qTail++] = ni;
+            }
+          }
+        }
+
+        for (let y = 0; y < ph; y++) {
+          const bottomFade = y > ph * 0.85 ? Math.max(0, 1 - (y - ph * 0.85) / (ph * 0.14)) : 1;
+          for (let x = 0; x < pw; x++) {
+            const idx = y * pw + x;
+            const o = idx * 4;
+            if (isBg[idx]) {
+              data[o + 3] = 0;
+            } else {
+              let bgN = 0;
+              if (x > 0 && isBg[idx - 1]) bgN++;
+              if (x + 1 < pw && isBg[idx + 1]) bgN++;
+              if (y > 0 && isBg[idx - pw]) bgN++;
+              if (y + 1 < ph && isBg[idx + pw]) bgN++;
+              const edgeAlpha = bgN > 0 ? Math.max(0.25, 1 - bgN * 0.22) : 1.0;
+              data[o + 3] = Math.round(255 * edgeAlpha * bottomFade);
+            }
+          }
+        }
+
+        g.putImageData(imgData, 0, 0);
+        return c;
+      }
+
+      function preloadAllStyles() {
+        const embedded = window.__STAGE_ASSETS__ || {};
+        for (const id of STYLE_ORDER) {
+          const spec = STYLES[id];
+          const entry = { matted: null, backdrop: null, atlas: null, pReady: false, bReady: false };
+          assetCache[id] = entry;
+
+          const pImg = new Image();
+          pImg.onload = () => {
+            entry.matted = buildMattedCanvas(pImg, spec, false);
+            entry.pReady = true;
+          };
+          pImg.src = `/assets/portraits/portrait_${id}.jpg`;
+
+          const bImg = new Image();
+          bImg.onload = () => {
+            entry.backdrop = bImg;
+            entry.bReady = true;
+          };
+          bImg.src = `/assets/scenes/scene_${id}.jpg`;
+        }
+      }
+
+      // Drag & Drop Custom Portrait Registration ("拖图即玩")
+      function loadCustomPortraitFile(file) {
+        if (!file || !file.type.startsWith('image/')) {
+          showToast('请拖入 PNG / JPG / WebP 图片文件');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            // Inherit current active style's color theme & backdrop for cohesive staging!
+            const baseSpec = STYLES[STYLE_ORDER[state.activeIndex]] || STYLES.cyber;
+            const customId = 'custom';
+            const cleanName = (file.name || 'CUSTOM').replace(/\.[^.]+$/, '').slice(0, 14);
+
+            STYLES[customId] = {
+              ...baseSpec,
+              id: customId,
+              label: '自定义立绘',
+              title: `CUSTOM // ${cleanName.toUpperCase()}`,
+              sub: `拖入原画 · ${baseSpec.label}光场`,
+              eyes: [], // Don't overwrite custom portrait's own eyes!
+              isCustom: true
+            };
+
+            if (!STYLE_ORDER.includes(customId)) {
+              STYLE_ORDER.push(customId);
+            }
+
+            const baseCache = assetCache[baseSpec.id];
+            assetCache[customId] = {
+              matted: buildMattedCanvas(img, STYLES[customId], true),
+              backdrop: baseCache ? baseCache.backdrop : null,
+              atlas: buildAtlasForStyle(STYLES[customId]),
+              pReady: true,
+              bReady: Boolean(baseCache && baseCache.bReady)
+            };
+
+            rebuildScrollRail();
+            const cIdx = STYLE_ORDER.indexOf(customId);
+            setModeImmediate('ascii');
+            state.cycleElapsed = 0;
+            scrollToIndex(cIdx);
+            showToast(`已载入自定义立绘「${cleanName}」· 4阶显影启动`);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function resize() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        state.dpr = Math.min(window.devicePixelRatio || 1, state.highDensity ? 1.5 : 1.15);
+        state.w = vw;
+        state.h = vh;
+
+        canvas.width = Math.round(vw * state.dpr);
+        canvas.height = Math.round(vh * state.dpr);
+
+        const baseCellH = state.highDensity
+          ? Math.max(6.4, Math.min(9.0, Math.min(vw, vh) / 112))
+          : Math.max(8.0, Math.min(11.4, Math.min(vw, vh) / 86));
+
+        state.cellH = baseCellH;
+        state.cellW = baseCellH * 0.60;
+        state.cols = Math.ceil(vw / state.cellW);
+        state.rows = Math.ceil(vh / state.cellH);
+
+        rebuildAllAtlases();
+      }
+
+      // =====================================================================
+      // 9. Particles, Rain & Cursor Wind-Trail Sparks
+      // =====================================================================
+      const particles = [];
+      const rainStreaks = [];
+      const trailSparks = [];
+
+      function initParticles() {
+        particles.length = 0;
+        for (let i = 0; i < 48; i++) {
+          const isFront = i >= 32;
+          particles.push({
+            x: Math.random(),
+            y: Math.random(),
+            speed: (isFront ? 0.044 : 0.022) + Math.random() * 0.036,
+            vx: (Math.random() - 0.5) * 0.015,
+            windX: 0,
+            windY: 0,
+            size: (isFront ? 1.8 : 1.1) + Math.random() * (isFront ? 2.6 : 1.8),
+            alpha: (isFront ? 0.48 : 0.24) + Math.random() * 0.45,
+            phase: Math.random() * Math.PI * 2,
+            front: isFront,
+            isRune: !isFront && Math.random() < 0.26,
+            runeIdx: i % 8,
+            altColor: Math.random() < 0.25
+          });
+        }
+        rainStreaks.length = 0;
+        for (let i = 0; i < 30; i++) {
+          rainStreaks.push({
+            x: Math.random(),
+            y: Math.random(),
+            len: 0.06 + Math.random() * 0.14,
+            speed: 0.24 + Math.random() * 0.30,
+            alpha: 0.05 + Math.random() * 0.11
+          });
+        }
+      }
+      initParticles();
+
+      function spawnTrailSpark(nx, ny, vx, vy) {
+        if (trailSparks.length >= 36) trailSparks.shift();
+        trailSparks.push({
+          x: nx,
+          y: ny,
+          vx: vx * 0.25 + (Math.random() - 0.5) * 0.08,
+          vy: vy * 0.25 + (Math.random() - 0.5) * 0.08,
+          life: 1.0,
+          size: 1.2 + Math.random() * 1.8
+        });
+      }
+
+      // =====================================================================
+      // 10. Live Eyes Compositor (supports Sleep + Wake Flare + Eye-Contact!)
+      // =====================================================================
+      function renderEyesIntoSlot(slot, matted, spec, gazeX, gazeY, blinkAmt, awaken, eyeContact, wakeFlash, timeSec) {
+        const lctx = slot.lctx;
+        const pw = slot.live.width;
+        const ph = slot.live.height;
+
+        lctx.clearRect(0, 0, pw, ph);
+        lctx.drawImage(matted, 0, 0);
+
+        if (!spec.eyes || spec.eyes.length === 0) return;
+
+        for (const eye of spec.eyes) {
+          const ex = eye.cx * pw;
+          const ey = eye.cy * ph;
+          const rx = eye.rx * pw;
+          const ry = eye.ry * ph;
+          const irisR = eye.irisR * pw;
+
+          const openRatio = clamp(1 - blinkAmt * 0.99, 0.0, 1);
+          const tilt = -eye.side * ry * 0.18;
+          const xL = ex - rx;
+          const xR = ex + rx;
+
+          // Natural closed-eye meeting height (slightly below eye center, like real anime eyelids!)
+          const lidMeetY = ey + ry * 0.36;
+          // Upper lid descends from open top to lidMeetY; lower lid rises slightly from open bottom to lidMeetY
+          const upperCtrlY = (ey - ry * 1.48) * openRatio + (lidMeetY + ry * 0.18) * (1 - openRatio);
+          const lowerCtrlY = (ey + ry * 1.32) * openRatio + (lidMeetY + ry * 0.18) * (1 - openRatio);
+          const cornerY_L = (ey + tilt) * openRatio + (lidMeetY - ry * 0.14 + tilt * 0.5) * (1 - openRatio);
+          const cornerY_R = (ey - tilt) * openRatio + (lidMeetY - ry * 0.14 - tilt * 0.5) * (1 - openRatio);
+
+          lctx.save();
+
+          // 1. FULL-SOCKET FEATHERED SKIN COVER when blinking/sleeping
+          //    Completely covers BOTH upper & lower halves of the underlying portrait's open eye
+          //    with soft skin-tone shading (ZERO hard gray rectangular bars & ZERO iris peeking out!)
+          if (blinkAmt > 0.015) {
+            lctx.save();
+            const padX = rx * 0.20;
+            const padTop = ry * 1.62;
+            const padBot = ry * 1.54;
+            lctx.beginPath();
+            lctx.moveTo(xL - padX, ey + tilt * 0.5);
+            lctx.bezierCurveTo(
+              ex - rx * 0.55, ey - padTop,
+              ex + rx * 0.55, ey - padTop,
+              xR + padX, ey - tilt * 0.5
+            );
+            lctx.bezierCurveTo(
+              ex + rx * 0.55, ey + padBot,
+              ex - rx * 0.55, ey + padBot,
+              xL - padX, ey + tilt * 0.5
+            );
+            lctx.closePath();
+
+            const skinGrad = lctx.createLinearGradient(ex, ey - padTop, ex, ey + padBot);
+            skinGrad.addColorStop(0.0, spec.eyelidDark);
+            skinGrad.addColorStop(0.24, spec.eyelidMid);
+            skinGrad.addColorStop(0.58, spec.eyelidTop);
+            skinGrad.addColorStop(0.86, spec.eyelidMid);
+            skinGrad.addColorStop(1.0, spec.eyelidDark);
+            lctx.fillStyle = skinGrad;
+            lctx.shadowColor = spec.eyelidMid;
+            lctx.shadowBlur = Math.max(3, ry * 0.42);
+            lctx.globalAlpha = clamp(blinkAmt * 1.35, 0, 1);
+            lctx.fill();
+            lctx.restore();
+          }
+
+          // 2. DYNAMIC EYE OPENING APERTURE (only visible while eye is still partially open)
+          const glowBoost = clamp(awaken + eyeContact * 0.55 + wakeFlash * 0.85, 0, 1.3);
+          const ix = ex + gazeX * rx * 0.34;
+          const iy = ey + gazeY * ry * 0.36;
+
+          if (openRatio > 0.04) {
+            lctx.save();
+            lctx.beginPath();
+            lctx.moveTo(xL, cornerY_L);
+            lctx.bezierCurveTo(
+              ex - rx * 0.48, upperCtrlY,
+              ex + rx * 0.48, upperCtrlY + ry * 0.06,
+              xR, cornerY_R
+            );
+            lctx.bezierCurveTo(
+              ex + rx * 0.46, lowerCtrlY,
+              ex - rx * 0.46, lowerCtrlY,
+              xL, cornerY_L
+            );
+            lctx.closePath();
+            lctx.clip();
+
+            const sclGrad = lctx.createRadialGradient(ex, ey + ry * 0.12, rx * 0.15, ex, ey, rx * 1.05);
+            sclGrad.addColorStop(0, '#f5f2f2');
+            sclGrad.addColorStop(0.68, '#d4ccce');
+            sclGrad.addColorStop(1, '#574e52');
+            lctx.fillStyle = sclGrad;
+            lctx.fillRect(ex - rx - 6, ey - ry * 1.6, rx * 2 + 12, ry * 3.2);
+
+            lctx.beginPath();
+            lctx.arc(ix, iy, irisR * 1.04, 0, Math.PI * 2);
+            lctx.fillStyle = '#070508';
+            lctx.fill();
+
+            const irisGrad = lctx.createRadialGradient(ix, iy + irisR * 0.18, irisR * 0.16, ix, iy, irisR);
+            irisGrad.addColorStop(0, glowBoost > 0.25 ? spec.irisAwaken : spec.irisStops[0]);
+            irisGrad.addColorStop(0.36, spec.irisStops[1]);
+            irisGrad.addColorStop(0.76, spec.irisStops[2]);
+            irisGrad.addColorStop(1, spec.irisStops[3]);
+
+            lctx.beginPath();
+            lctx.arc(ix, iy, irisR * 0.94, 0, Math.PI * 2);
+            lctx.fillStyle = irisGrad;
+            lctx.fill();
+
+            lctx.save();
+            lctx.translate(ix, iy);
+            lctx.strokeStyle = `${spec.irisFiber}${0.32 + Math.min(1, glowBoost) * 0.42})`;
+            lctx.lineWidth = 1.1;
+            for (let a = 0; a < 18; a++) {
+              const ang = (a / 18) * Math.PI * 2 + Math.sin(timeSec * 0.55 + a) * 0.04;
+              lctx.beginPath();
+              lctx.moveTo(Math.cos(ang) * irisR * 0.36, Math.sin(ang) * irisR * 0.36);
+              lctx.lineTo(Math.cos(ang) * irisR * 0.88, Math.sin(ang) * irisR * 0.88);
+              lctx.stroke();
+            }
+            lctx.restore();
+
+            // Pupil constricts slightly on intense stare, eye-contact, or wake-up lock!
+            const pupilR = irisR * (0.42 - awaken * 0.14 - eyeContact * 0.08 - wakeFlash * 0.07 + Math.sin(timeSec * 1.7) * 0.015);
+            lctx.beginPath();
+            lctx.arc(ix, iy, Math.max(irisR * 0.18, pupilR), 0, Math.PI * 2);
+            lctx.fillStyle = '#030204';
+            lctx.fill();
+
+            // Soft upper-lid cast shadow inside eyeball
+            const lidGrad = lctx.createLinearGradient(ex, upperCtrlY, ex, ey + ry * 0.45);
+            lidGrad.addColorStop(0, 'rgba(5, 3, 6, 0.82)');
+            lidGrad.addColorStop(0.45, 'rgba(10, 6, 12, 0.22)');
+            lidGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            lctx.fillStyle = lidGrad;
+            lctx.fillRect(ex - rx - 4, ey - ry * 1.5, rx * 2 + 8, ry * 2.6);
+
+            // Crisp dual starlight catchlights
+            const catchMul = 1 + eyeContact * 0.22 + wakeFlash * 0.35;
+            lctx.fillStyle = '#ffffff';
+            lctx.beginPath();
+            lctx.arc(ix - irisR * 0.34, iy - irisR * 0.32, irisR * 0.21 * catchMul, 0, Math.PI * 2);
+            lctx.fill();
+
+            lctx.fillStyle = 'rgba(255, 250, 252, 0.86)';
+            lctx.beginPath();
+            lctx.arc(ix + irisR * 0.34, iy + irisR * 0.28, irisR * 0.09 * catchMul, 0, Math.PI * 2);
+            lctx.fill();
+
+            lctx.restore();
+          }
+
+          // 3. DELICATE UPPER EYELID CREASE LINE (visible as eyelid closes for authentic anime ink look)
+          if (blinkAmt > 0.25) {
+            lctx.save();
+            lctx.beginPath();
+            lctx.moveTo(xL + rx * 0.12, ey - ry * 0.52);
+            lctx.quadraticCurveTo(ex, ey - ry * 0.92, xR - rx * 0.12, ey - ry * 0.50);
+            lctx.strokeStyle = 'rgba(18, 12, 16, 0.48)';
+            lctx.lineWidth = 1.3;
+            lctx.globalAlpha = clamp((blinkAmt - 0.25) * 1.2, 0, 0.72);
+            lctx.stroke();
+            lctx.restore();
+          }
+
+          // 4. CRISP CURVED ANIME UPPER EYELASH LINE (smoothly arcs downward into a sleek closed-eye lash!)
+          lctx.beginPath();
+          lctx.moveTo(xL - 2, cornerY_L);
+          lctx.bezierCurveTo(
+            ex - rx * 0.48, upperCtrlY,
+            ex + rx * 0.48, upperCtrlY + ry * 0.06,
+            xR + 3, cornerY_R
+          );
+          lctx.strokeStyle = '#050304';
+          lctx.lineWidth = 3.0 + blinkAmt * 1.8;
+          lctx.lineCap = 'round';
+          lctx.stroke();
+
+          if (glowBoost > 0.08 && blinkAmt < 0.65) {
+            lctx.save();
+            lctx.globalCompositeOperation = 'screen';
+            const aura = lctx.createRadialGradient(ix, iy, irisR * 0.25, ix, iy, irisR * 3.1);
+            aura.addColorStop(0, `${spec.glowSoft}${0.56 * Math.min(1, glowBoost)})`);
+            aura.addColorStop(1, `${spec.glowSoft}0)`);
+            lctx.fillStyle = aura;
+            lctx.beginPath();
+            lctx.arc(ix, iy, irisR * 3.1, 0, Math.PI * 2);
+            lctx.fill();
+            lctx.restore();
+          }
+
+          lctx.restore();
+        }
+      }
+
+      // =====================================================================
+      // 11. State Update, Chrome Sync & Living Presence Logic
+      // =====================================================================
+      function syncChromeToStyle(idx) {
+        if (state.activeIndex === idx && tagTitle.dataset.synced === `${idx}-${STYLE_ORDER.length}`) return;
+        state.activeIndex = idx;
+        tagTitle.dataset.synced = `${idx}-${STYLE_ORDER.length}`;
+        const spec = STYLES[STYLE_ORDER[idx]];
+
+        const root = document.documentElement.style;
+        root.setProperty('--accent', spec.accentHex);
+        root.setProperty('--accent-soft', spec.accentSoft);
+        root.setProperty('--accent-border', spec.accentBorder);
+        root.setProperty('--accent-glow', spec.accentGlow);
+
+        const numStr = String(idx + 1).padStart(2, '0');
+        const totStr = String(STYLE_ORDER.length).padStart(2, '0');
+        tagIndex.textContent = `${numStr} / ${totStr}`;
+        tagTitle.textContent = spec.title;
+        tagSub.textContent = spec.sub; if (window.parent && window.parent !== window && ['cyber','crimson','frost','jade'].includes(spec.id)) window.parent.postMessage({ type: 'ECLIPSE_HERO_SYNC', heroId: spec.id }, '*');
+        enterDungeonTxt.textContent = `⚔️ 选定「${spec.label}」踏入地牢 [Enter]`;
+        document.title = 'R';
+        const fav = document.getElementById('page-favicon');
+        if (fav) {
+          const hex = encodeURIComponent(spec.accentHex);
+          fav.href = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050508'/%3E%3Crect x='2' y='2' width='60' height='60' rx='12' fill='none' stroke='${hex}' stroke-width='2.5'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='ui-monospace,Consolas,monospace' font-weight='900' font-size='40'%3ER%3C/text%3E%3C/svg%3E`;
+        }
+
+        document.querySelectorAll('.rail-item').forEach((btn) => {
+          btn.classList.toggle('active', Number(btn.dataset.index) === idx);
+        });
+        if (window.EclipseLobby) window.EclipseLobby.syncTheme();
+      }
+
+      function dismissScrollCue() {
+        if (!state.hasScrolled) {
+          state.hasScrolled = true;
+          scrollCue.classList.add('dismissed');
+        }
+      }
+
+      function registerUserActivity() {
+        const wasAsleep = state.sleepAmt > 0.35;
+        state.idleSec = 0;
+        if (wasAsleep) {
+          state.wakeFlash = 1.0;
+          playWakeChime();
+        }
+      }
+
+      function scrollToDelta(delta) {
+        registerUserActivity();
+        dismissScrollCue();
+        state.scrollTarget = Math.round(state.scrollTarget) + delta;
+        state.cycleElapsed = 0;
+        playScrollWhoosh(delta);
+      }
+
+      function scrollToIndex(targetIdx) {
+        registerUserActivity();
+        dismissScrollCue();
+        const len = STYLE_ORDER.length;
+        const curRounded = Math.round(state.scrollTarget);
+        const curWrapped = wrapIdx(curRounded);
+        let diff = targetIdx - curWrapped;
+        if (diff > len / 2) diff -= len;
+        if (diff < -len / 2) diff += len;
+        if (diff !== 0) {
+          state.scrollTarget = curRounded + diff;
+          state.cycleElapsed = 0;
+          playScrollWhoosh(diff);
+        }
+      }
+
+      function setModeImmediate(mode) {
+        state.mode = mode;
+        btnMode.textContent = MODE_LABELS[mode] || mode;
+      }
+
+      function triggerBlink() {
+        if (state.blinkPhase === 0) state.blinkPhase = 1;
+      }
+
+      function updateState(now, dt) {
+        // Spring scroll physics
+        const stiffness = state.touchDown ? 140 : 68;
+        const damping = state.touchDown ? 22 : 14.5;
+        const force = (state.scrollTarget - state.scrollPos) * stiffness;
+        state.scrollVel += (force - state.scrollVel * damping) * dt;
+        state.scrollPos += state.scrollVel * dt;
+
+        if (!state.touchDown && Math.abs(state.scrollTarget - state.scrollPos) < 0.0008 && Math.abs(state.scrollVel) < 0.002) {
+          state.scrollPos = state.scrollTarget;
+          state.scrollVel = 0;
+        }
+
+        const rawT = state.scrollPos - Math.floor(state.scrollPos);
+        const isScrolling = rawT > 0.004 && rawT < 0.996;
+
+        const nearestIdx = wrapIdx(Math.round(state.scrollPos));
+        syncChromeToStyle(nearestIdx);
+        const spec = STYLES[STYLE_ORDER[nearestIdx]];
+
+        // 5s Auto Clarity Progression -> Auto Next World after 1 full cycle
+        if (state.zap.active) {
+          const prevT = state.zap.t;
+          state.zap.t += dt;
+
+          if ((prevT < 0.08 && state.zap.t >= 0.08) ||
+              (prevT < 0.225 && state.zap.t >= 0.225) ||
+              (prevT < 0.37 && state.zap.t >= 0.37)) {
+            state.zap.bolts = generateLightningBolts(state.zap.t < 0.35 ? 4 : 2);
+          }
+
+          if (!state.zap.swapped && state.zap.t >= 0.20) {
+            state.zap.swapped = true;
+            setModeImmediate(state.zap.nextMode);
+            if (state.zap.advanceWorld) {
+              state.scrollTarget = Math.round(state.scrollTarget) + 1;
+              dismissScrollCue();
+              playScrollWhoosh(1);
+            }
+          }
+
+          if (state.zap.t >= ZAP_DURATION) {
+            state.zap.active = false;
+            state.zap.t = 0;
+          }
+          cycleFill.style.width = '100%';
+        } else if (state.autoCycle && !isScrolling) {
+          state.cycleElapsed += dt;
+          const pct = clamp((state.cycleElapsed / AUTO_CYCLE_SEC) * 100, 0, 100);
+          cycleFill.style.width = `${pct.toFixed(1)}%`;
+          if (state.cycleElapsed >= AUTO_CYCLE_SEC) {
+            triggerElectricModeSwitch();
+          }
+        } else if (!state.autoCycle) {
+          cycleFill.style.width = '0%';
+        }
+
+        // Living Presence: Idle / Blur Sleep + Wake-Up Flare
+        if (!state.holding) state.idleSec += dt;
+        const shouldSleep = state.windowBlurred || document.hidden || state.idleSec > 18;
+        const sleepRate = shouldSleep ? 0.9 : 5.5;
+        state.sleepAmt += ((shouldSleep ? 1 : 0) - state.sleepAmt) * (1 - Math.exp(-dt * sleepRate));
+        if (state.wakeFlash > 0) state.wakeFlash = Math.max(0, state.wakeFlash - dt * 2.2);
+
+        // Eye-contact Easter Egg (hovering right between eyes for > 1.8s)
+        const eyeZoneDist = Math.hypot(state.mouseX, state.mouseY + 0.08);
+        if (state.pointerActive && !shouldSleep && eyeZoneDist < 0.24) {
+          state.eyeContactSec += dt;
+          if (state.eyeContactSec > 1.8 && !state.contactBlinked) {
+            state.contactBlinked = true;
+            triggerBlink();
+          }
+        } else {
+          state.eyeContactSec = Math.max(0, state.eyeContactSec - dt * 2.5);
+          if (state.eyeContactSec < 0.5) state.contactBlinked = false;
+        }
+        const targetContact = state.eyeContactSec > 1.5 ? clamp((state.eyeContactSec - 1.5) / 1.2, 0, 1) : 0;
+        state.eyeContactAmt += (targetContact - state.eyeContactAmt) * (1 - Math.exp(-dt * 3.5));
+
+        // Pointer tracking
+        if (!state.pointerActive) {
+          const t = now * 0.00052;
+          state.targetX = Math.sin(t) * 0.28 + Math.sin(t * 2.1) * 0.08;
+          state.targetY = Math.cos(t * 0.78) * 0.14;
+        }
+        const lerp = 1 - Math.exp(-dt * 7.2);
+        state.mouseX += (state.targetX - state.mouseX) * lerp;
+        state.mouseY += (state.targetY - state.mouseY) * lerp;
+
+        // Decay cursor wind velocity
+        state.ptrVx *= Math.exp(-dt * 8.5);
+        state.ptrVy *= Math.exp(-dt * 8.5);
+
+        // Domain expansion & Awaken
+        const targetDomain = state.holding ? 1.0 : 0.0;
+        state.domainAmt += (targetDomain - state.domainAmt) * (1 - Math.exp(-dt * 5.2));
+        setDomainHum(state.holding);
+
+        const zapSurge = state.zap.active ? 0.85 : 0;
+        const targetAwaken = state.holding ? 1.0 : Math.max(zapSurge, state.mode === 'glitch' ? 0.58 : 0.0);
+        state.awaken += (targetAwaken - state.awaken) * (1 - Math.exp(-dt * 6.5));
+
+        // Natural blinking
+        if (state.blinkPhase === 0 && !shouldSleep && now >= state.nextBlinkAt) {
+          state.blinkPhase = 1;
+        }
+        if (state.blinkPhase === 1) {
+          state.blink += dt * 12.5;
+          if (state.blink >= 1) { state.blink = 1; state.blinkPhase = 2; }
+        } else if (state.blinkPhase === 2) {
+          state.blink -= dt * 7.8;
+          if (state.blink <= 0) {
+            state.blink = 0;
+            state.blinkPhase = 0;
+            const dbl = Math.random() < 0.15;
+            state.nextBlinkAt = now + (dbl ? 220 : 2500 + Math.random() * 3800);
+          }
+        }
+
+        // Update particles + Cursor Repulsion Wind Field
+        const scrollRush = clamp(Math.abs(state.scrollVel), 0, 5);
+        const boost = 1 + state.awaken * 1.8 + scrollRush * 1.4;
+        const pMode = spec.particleMode;
+        const scrollShiftY = -state.scrollVel * 0.18 * dt;
+        const windSpeed = Math.hypot(state.ptrVx, state.ptrVy);
+
+        for (const p of particles) {
+          // Cursor air-field repulsion & wake turbulence
+          if (state.pointerActive) {
+            const dx = p.x - state.ptrNormX;
+            const dy = p.y - state.ptrNormY;
+            const d = Math.hypot(dx, dy);
+            if (d > 0.001 && d < 0.17) {
+              const falloff = (1 - d / 0.17);
+              const push = (0.045 + windSpeed * 0.16) * falloff * dt;
+              p.windX += (dx / d) * push + state.ptrVx * falloff * 0.09 * dt;
+              p.windY += (dy / d) * push + state.ptrVy * falloff * 0.09 * dt;
+            }
+          }
+          p.windX *= Math.exp(-dt * 3.8);
+          p.windY *= Math.exp(-dt * 3.8);
+
+          if (pMode === 'matrix') {
+            p.y += p.speed * 1.9 * dt * boost + scrollShiftY + p.windY;
+            p.x += p.vx * 0.25 * dt + p.windX;
+          } else if (pMode === 'snow') {
+            p.y += p.speed * 0.72 * dt * boost + scrollShiftY + p.windY;
+            p.x += (Math.sin(now * 0.0012 + p.phase) * 0.022 + p.vx * 0.5) * dt + p.windX;
+          } else if (pMode === 'wisps') {
+            p.y -= p.speed * 0.55 * dt * boost - scrollShiftY - p.windY;
+            p.x += Math.sin(now * 0.0016 + p.phase) * 0.028 * dt + p.windX;
+          } else {
+            p.y -= p.speed * dt * boost - scrollShiftY - p.windY;
+            p.x += (p.vx + Math.sin(now * 0.001 + p.phase) * 0.007) * dt + p.windX;
+          }
+          if (p.y < -0.06) { p.y = 1.06; p.x = Math.random(); p.windX = p.windY = 0; }
+          if (p.y > 1.06)  { p.y = -0.06; p.x = Math.random(); p.windX = p.windY = 0; }
+          if (p.x < -0.06) p.x = 1.06;
+          if (p.x > 1.06)  p.x = -0.06;
+        }
+
+        // Update swipe trail sparks
+        for (let i = trailSparks.length - 1; i >= 0; i--) {
+          const sp = trailSparks[i];
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.life -= dt * 2.4;
+          if (sp.life <= 0) trailSparks.splice(i, 1);
+        }
+
+        for (const r of rainStreaks) {
+          r.y += r.speed * dt * (1 + state.awaken * 0.65);
+          r.x -= r.speed * (pMode === 'matrix' ? 0.06 : 0.24) * dt;
+          if (r.y > 1.15) { r.y = -0.15; r.x = Math.random() * 1.2; }
+        }
+      }
+
+      // =====================================================================
+      // 12. Rendering Pipeline
+      // =====================================================================
+      function drawBackdropLayer(bImg, alpha, offsetY, W, H) {
+        if (!bImg || alpha <= 0.005) return;
+        const bgAspect = bImg.width / bImg.height;
+        const vpAspect = W / H;
+        const overscan = 1.14;
+        let bw, bh;
+        if (vpAspect > bgAspect) {
+          bw = W * overscan;
+          bh = bw / bgAspect;
+        } else {
+          bh = H * overscan;
+          bw = bh * bgAspect;
+        }
+        const bx = (W - bw) * 0.5 - state.mouseX * W * 0.024;
+        const by = (H - bh) * 0.5 - state.mouseY * H * 0.018 + offsetY;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(bImg, bx, by, bw, bh);
+        ctx.restore();
+      }
+
+      function drawParticles(frontLayer, spec, nowSec, W, H, parallaxX, parallaxY) {
+        const pMult = frontLayer ? 26 : -14;
+        const pMode = spec.particleMode;
+
+        ctx.save();
+        for (const p of particles) {
+          if (p.front !== frontLayer) continue;
+          const x = p.x * W + parallaxX * pMult;
+          const y = p.y * H + parallaxY * pMult * 0.7;
+          const twinkle = 0.55 + 0.45 * Math.sin(nowSec * 3.1 + p.phase);
+          const alpha = clamp(p.alpha * twinkle * (0.85 + state.awaken * 0.55), 0, 1);
+
+          const softCol = (pMode === 'matrix' && p.altColor && spec.secondarySoft)
+            ? spec.secondarySoft
+            : spec.glowSoft;
+
+          if (p.isRune && state.mode !== 'anime') {
+            ctx.font = `700 ${Math.round(11 * state.dpr)}px ui-monospace, monospace`;
+            ctx.fillStyle = `${softCol}${alpha * 0.66})`;
+            ctx.fillText(spec.runes[p.runeIdx % spec.runes.length], x, y);
+          } else if (pMode === 'snow') {
+            const rad = p.size * state.dpr * (p.altColor ? 1.1 : 0.9);
+            const g = ctx.createRadialGradient(x, y, 0, x, y, rad * 2.5);
+            if (p.altColor) {
+              g.addColorStop(0, `rgba(255, 248, 218, ${alpha})`);
+              g.addColorStop(0.4, `${spec.glowSoft}${alpha * 0.85})`);
+              g.addColorStop(1, `${spec.glowSoft}0)`);
+            } else {
+              g.addColorStop(0, `rgba(255, 255, 255, ${alpha * 0.92})`);
+              g.addColorStop(0.45, `rgba(215, 224, 240, ${alpha * 0.45})`);
+              g.addColorStop(1, 'rgba(215, 224, 240, 0)');
+            }
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x, y, rad * 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pMode === 'wisps') {
+            const rad = p.size * state.dpr * (1.25 + state.awaken * 0.35);
+            const g = ctx.createRadialGradient(x, y, 0, x, y - rad * 0.8, rad * 3.4);
+            g.addColorStop(0, `${spec.glowCore}${alpha})`);
+            g.addColorStop(0.32, `${softCol}${alpha * 0.85})`);
+            g.addColorStop(1, `${softCol}0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.ellipse(x, y - rad * 0.5, rad * 2.1, rad * 3.2, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const rad = p.size * state.dpr * (1 + state.awaken * 0.35);
+            const g = ctx.createRadialGradient(x, y, 0, x, y, rad * 2.6);
+            g.addColorStop(0, `${spec.glowCore}${alpha})`);
+            g.addColorStop(0.35, `${softCol}${alpha * 0.85})`);
+            g.addColorStop(1, `${softCol}0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x, y, rad * 2.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Draw cursor wind-swipe trail sparks in foreground layer
+        if (frontLayer && trailSparks.length > 0) {
+          ctx.globalCompositeOperation = 'screen';
+          for (const sp of trailSparks) {
+            const sx = sp.x * W;
+            const sy = sp.y * H;
+            const rad = sp.size * state.dpr * sp.life;
+            const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rad * 3.0);
+            g.addColorStop(0, `rgba(255,255,255,${sp.life * 0.9})`);
+            g.addColorStop(0.4, `${spec.glowSoft}${sp.life * 0.75})`);
+            g.addColorStop(1, `${spec.glowSoft}0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx, sy, rad * 3.0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawRainStreaks(spec, W, H, parallaxX) {
+        if (spec.particleMode === 'snow' || spec.particleMode === 'wisps') return;
+        ctx.save();
+        ctx.lineWidth = Math.max(1, state.dpr * 0.85);
+        const slant = spec.particleMode === 'matrix' ? 0.06 : 0.24;
+        for (const r of rainStreaks) {
+          const x1 = r.x * W - parallaxX * 12;
+          const y1 = r.y * H;
+          const x2 = x1 - r.len * H * slant;
+          const y2 = y1 + r.len * H;
+          ctx.strokeStyle = `${spec.glowSoft}${r.alpha * (0.85 + state.awaken * 0.9)})`;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function computePortraitRect(W, H, breath, shiftYFrac, scaleMult, zapJitterX, zapJitterY) {
+        const pAspect = 648 / 864;
+        const targetH = Math.min(H * 0.94, (W / pAspect) * 0.92) * breath * scaleMult;
+        const targetW = targetH * pAspect;
+        const px0 = (W - targetW) * 0.5 + state.mouseX * W * 0.018 + zapJitterX;
+        const py0 = (H - targetH) * 0.54 + state.mouseY * H * 0.014 + shiftYFrac * H + zapJitterY;
+        return { px0, py0, targetW, targetH };
+      }
+
+      let lastTime = performance.now();
+
+      let cachedVig = null;
+      function render(now) {
+        if (inDungeon || (window.EclipseLobby && window.EclipseLobby.isDrawerOpen())) {
+          lastTime = now;
+          requestAnimationFrame(render);
+          return;
+        }
+        const dt = Math.min(0.05, (now - lastTime) * 0.001);
+        lastTime = now;
+        updateState(now, dt);
+
+        const timeSec = now * 0.001;
+        const W = canvas.width;
+        const H = canvas.height;
+        const dpr = state.dpr;
+
+        const baseFloor = Math.floor(state.scrollPos);
+        const rawT = state.scrollPos - baseFloor;
+        const transitioning = rawT > 0.002 && rawT < 0.998;
+        const t = rawT * rawT * (3 - 2 * rawT);
+
+        const idxA = wrapIdx(baseFloor);
+        const idxB = wrapIdx(baseFloor + 1);
+        const specA = STYLES[STYLE_ORDER[idxA]];
+        const specB = STYLES[STYLE_ORDER[idxB]];
+        const cacheA = assetCache[specA.id];
+        const cacheB = assetCache[specB.id];
+        const domSpec = t < 0.5 ? specA : specB;
+        const seamY = transitioning ? H * (1 - t) : H + 10;
+
+        const zapEnv = evalZapEnvelope(state.zap.t);
+        const zapJitterX = zapEnv.tearAmp > 0 ? (Math.random() - 0.5) * 14 * dpr * zapEnv.tearAmp : 0;
+        const zapJitterY = zapEnv.tearAmp > 0 ? (Math.random() - 0.5) * 6 * dpr * zapEnv.tearAmp : 0;
+
+        // 1. Obsidian void clear
+        ctx.fillStyle = '#030304';
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Layer 0: Parallax Backdrops
+        if (state.showScene) {
+          const baseAlpha = state.mode === 'ascii' ? 0.34 : (state.mode === 'hybrid' ? 0.80 : 0.96);
+
+          if (!transitioning) {
+            if (cacheA && cacheA.bReady && cacheA.backdrop) {
+              drawBackdropLayer(cacheA.backdrop, baseAlpha, 0, W, H);
+            }
+          } else {
+            ctx.save();
+            ctx.beginPath(); ctx.rect(0, 0, W, seamY); ctx.clip();
+            if (cacheA && cacheA.bReady && cacheA.backdrop) {
+              drawBackdropLayer(cacheA.backdrop, baseAlpha * (1 - t * 0.25), -t * H * 0.055, W, H);
+            }
+            ctx.restore();
+
+            ctx.save();
+            ctx.beginPath(); ctx.rect(0, seamY, W, H - seamY); ctx.clip();
+            if (cacheB && cacheB.bReady && cacheB.backdrop) {
+              drawBackdropLayer(cacheB.backdrop, baseAlpha * (0.75 + t * 0.25), (1 - t) * H * 0.055, W, H);
+            }
+            ctx.restore();
+          }
+
+          const rC = Math.round(specA.accentRGB[0] * (1 - t) + specB.accentRGB[0] * t);
+          const gC = Math.round(specA.accentRGB[1] * (1 - t) + specB.accentRGB[1] * t);
+          const bC = Math.round(specA.accentRGB[2] * (1 - t) + specB.accentRGB[2] * t);
+          const haloYFrac = specA.haloY * (1 - t) + specB.haloY * t;
+          const haloX = W * 0.5 - state.mouseX * W * 0.016;
+          const haloY = H * haloYFrac - state.mouseY * H * 0.012;
+          const haloR = Math.min(W, H) * (0.44 + Math.sin(timeSec * 1.4) * 0.02 + state.awaken * 0.14);
+          const haloGrad = ctx.createRadialGradient(haloX, haloY, haloR * 0.06, haloX, haloY, haloR);
+          haloGrad.addColorStop(0, `rgba(${rC},${gC},${bC},${0.18 + state.awaken * 0.30})`);
+          haloGrad.addColorStop(0.55, `rgba(${rC},${gC},${bC},${0.07 + state.awaken * 0.14})`);
+          haloGrad.addColorStop(1, `rgba(${rC},${gC},${bC},0)`);
+          ctx.fillStyle = haloGrad;
+          ctx.fillRect(0, 0, W, H);
+
+          drawRainStreaks(domSpec, W, H, state.mouseX);
+        }
+
+        // 2.5. Layer 0.5: Depth-Layered Backlit Clock (BEHIND Character Hair Silhouette!)
+        drawDepthClock(domSpec, W, H, dpr, state.mouseX, state.mouseY);
+
+        // 3. Layer 1: Back-depth atmospheric particles
+        if (state.showScene) {
+          drawParticles(false, domSpec, timeSec, W, H, state.mouseX, state.mouseY);
+        }
+
+        // 4. Layer 2: Hero Anime Portraits (Living Blink/Sleep/Eye-Contact + 4-Stage Clarity)
+        const blinkCurve = state.blink * state.blink * (3 - 2 * state.blink);
+        const effectiveBlink = Math.max(blinkCurve, state.sleepAmt * 0.96);
+        const breath = 1 + Math.sin(timeSec * (1.45 - state.sleepAmt * 0.55)) * 0.005 + state.eyeContactAmt * 0.016;
+
+        const readyA = cacheA && cacheA.pReady && cacheA.matted;
+        const readyB = transitioning && cacheB && cacheB.pReady && cacheB.matted;
+
+        const rectA = computePortraitRect(W, H, breath, transitioning ? -t * 0.095 : 0, transitioning ? (1 - t * 0.055) : 1, zapJitterX, zapJitterY);
+        const rectB = computePortraitRect(W, H, breath, (1 - t) * 0.095, 0.945 + t * 0.055, zapJitterX, zapJitterY);
+
+        if (readyA) {
+          renderEyesIntoSlot(slotA, cacheA.matted, specA, state.mouseX, state.mouseY, effectiveBlink, state.awaken, state.eyeContactAmt, state.wakeFlash, timeSec);
+        }
+        if (readyB) {
+          renderEyesIntoSlot(slotB, cacheB.matted, specB, state.mouseX, state.mouseY, effectiveBlink, state.awaken, state.eyeContactAmt, state.wakeFlash, timeSec);
+        }
+
+        if (state.mode !== 'ascii') {
+          const underAlpha = state.mode === 'anime' ? 0.98 : (state.mode === 'hybrid' ? 0.72 : 0.44);
+          const transIntensity = transitioning ? Math.sin(t * Math.PI) : 0;
+
+          function drawAnimeHalf(slot, rect, spec, clipTop, clipH, alphaMul) {
+            ctx.save();
+            ctx.beginPath(); ctx.rect(0, clipTop, W, clipH); ctx.clip();
+
+            if (state.mode === 'glitch' || state.awaken > 0.35 || transIntensity > 0.15 || zapEnv.tearAmp > 0.1) {
+              const shift = (state.mode === 'glitch' ? 5.2 : 3.8) * dpr
+                * (0.35 + state.awaken * 0.85 + transIntensity * 1.1 + zapEnv.tearAmp * 2.4) * Math.sin(timeSec * 24);
+              ctx.globalAlpha = state.mode === 'anime' ? 0.28 : 0.38;
+              ctx.globalCompositeOperation = 'screen';
+              ctx.drawImage(slot.live, rect.px0 + shift, rect.py0, rect.targetW, rect.targetH);
+              if (zapEnv.tearAmp > 0.2) {
+                ctx.drawImage(slot.live, rect.px0 - shift * 0.8, rect.py0, rect.targetW, rect.targetH);
+              }
+              ctx.globalCompositeOperation = 'source-over';
+            }
+
+            ctx.globalAlpha = underAlpha * alphaMul;
+            ctx.drawImage(slot.live, rect.px0, rect.py0, rect.targetW, rect.targetH);
+
+            ctx.globalCompositeOperation = 'screen';
+            const spotX = rect.px0 + rect.targetW * (0.5 + state.mouseX * 0.34);
+            const spotY = rect.py0 + rect.targetH * (0.44 + state.mouseY * 0.24);
+            const spotR = rect.targetW * 0.68;
+            const spotGrad = ctx.createRadialGradient(spotX, spotY, 0, spotX, spotY, spotR);
+            spotGrad.addColorStop(0, `${spec.glowCore}${0.10 + state.awaken * 0.08 + state.wakeFlash * 0.14})`);
+            spotGrad.addColorStop(0.5, `${spec.glowSoft}${0.06 + state.awaken * 0.09})`);
+            spotGrad.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = spotGrad;
+            ctx.fillRect(rect.px0, rect.py0, rect.targetW, rect.targetH);
+
+            ctx.restore();
+          }
+
+          if (!transitioning) {
+            if (readyA) drawAnimeHalf(slotA, rectA, specA, 0, H, 1);
+          } else {
+            if (readyA && seamY > 0) drawAnimeHalf(slotA, rectA, specA, 0, seamY, 1 - t * 0.22);
+            if (readyB && seamY < H) drawAnimeHalf(slotB, rectB, specB, seamY, H - seamY, 0.78 + t * 0.22);
+          }
+        }
+
+        if (state.mode !== 'anime' && (readyA || readyB)) {
+          if (readyA) {
+            slotA.sctx.clearRect(0, 0, SAMPLE_W, SAMPLE_H);
+            slotA.sctx.drawImage(slotA.live, 0, 0, SAMPLE_W, SAMPLE_H);
+            slotA.pixels = slotA.sctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
+          }
+          if (readyB) {
+            slotB.sctx.clearRect(0, 0, SAMPLE_W, SAMPLE_H);
+            slotB.sctx.drawImage(slotB.live, 0, 0, SAMPLE_W, SAMPLE_H);
+            slotB.pixels = slotB.sctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
+          }
+
+          const { cols, rows, cellW, cellH } = state;
+          const drawStepX = cellW * dpr;
+          const drawStepY = cellH * dpr;
+          const cw = atlasCellW;
+          const ch = atlasCellH;
+          const isPureAscii = state.mode === 'ascii';
+          const isGlitch = state.mode === 'glitch';
+          const lightU = 0.5 + state.mouseX * 0.42;
+          const lightV = 0.44 + state.mouseY * 0.30;
+
+          ctx.save();
+          ctx.globalAlpha = isPureAscii ? 1.0 : (isGlitch ? 0.90 : 0.78);
+
+          for (let r = 0; r < rows; r++) {
+            const dyPx = r * drawStepY;
+            const cyPx = dyPx + drawStepY * 0.5;
+
+            const useB = transitioning && cyPx >= seamY && readyB;
+            const curSpec = useB ? specB : specA;
+            const curAtlas = useB ? cacheB.atlas : cacheA.atlas;
+            const curPixels = useB ? slotB.pixels : slotA.pixels;
+            const curRect = useB ? rectB : rectA;
+            if (!curAtlas || !curPixels) continue;
+
+            const distToSeam = transitioning ? Math.abs(cyPx - seamY) / (H * 0.08) : 99;
+            let glitchShiftX = 0;
+            if (distToSeam < 1.0) {
+              glitchShiftX = (1 - distToSeam) * Math.sin(r * 1.9 + timeSec * 42) * drawStepX * 3.8;
+            } else if (zapEnv.tearAmp > 0.15) {
+              const zBand = Math.sin(r * 0.52 + Math.floor(timeSec * 30) * 4.7);
+              if (zBand > 0.62) {
+                glitchShiftX = Math.sin(r * 9.1 + timeSec * 55) * drawStepX * 7.5 * zapEnv.tearAmp;
+              }
+            } else if (isGlitch || state.awaken > 0.45) {
+              const band = Math.sin(r * 0.37 + Math.floor(timeSec * 14) * 3.1);
+              if (band > 0.94) {
+                glitchShiftX = Math.sin(r * 7.3 + timeSec * 40) * drawStepX * (isGlitch ? 3.5 : 2.0);
+              }
+            }
+
+            const pv = (cyPx - curRect.py0) / curRect.targetH;
+            const vNormBg = (cyPx - H * 0.5) / (H * 0.54);
+
+            for (let c = 0; c < cols; c++) {
+              const dxPx = c * drawStepX;
+              const cxPx = dxPx + drawStepX * 0.5;
+              const pu = (cxPx - curRect.px0) / curRect.targetW;
+
+              const diagWave = 0.5 + 0.5 * Math.sin((c * 0.85 + r * 0.92) * 1.45);
+              let outColor = 0;
+              let outChar = ' ';
+
+              if (pu >= 0 && pu < 1 && pv >= 0 && pv < 1) {
+                const sx = Math.min(SAMPLE_W - 1, Math.floor(pu * SAMPLE_W));
+                const sy = Math.min(SAMPLE_H - 1, Math.floor(pv * SAMPLE_H));
+                const o = (sy * SAMPLE_W + sx) * 4;
+                const a = curPixels[o + 3];
+
+                if (a > 24) {
+                  const pr = curPixels[o], pg = curPixels[o + 1], pb = curPixels[o + 2];
+                  const lumRaw = (pr * 0.299 + pg * 0.587 + pb * 0.114) / 255;
+                  const accent = curSpec.accentScore(pr, pg, pb);
+
+                  const distLight = Math.hypot(pu - lightU, pv - lightV);
+                  const lightBoost = 1 + Math.max(0, 0.45 - distLight) * (0.48 + state.awaken * 0.35);
+                  const lum = clamp(lumRaw * lightBoost, 0, 1);
+
+                  if (accent > 0.15) {
+                    const intensity = clamp(accent * 1.55 + lum * 0.45 + state.awaken * 0.28, 0, 1);
+                    outColor = clamp(Math.floor(5 + intensity * 4.7), 5, 9);
+                    outChar = RAMP_IRIS[Math.floor(clamp(intensity, 0, 0.99) * RAMP_IRIS.length)];
+                  } else if (lum > 0.54) {
+                    const lt = clamp((lum - 0.54) / 0.46, 0, 1);
+                    if (isPureAscii) {
+                      const hBreak = lt + (diagWave - 0.5) * 0.16;
+                      outColor = hBreak > 0.78 ? 15 : (hBreak > 0.50 ? 14 : (hBreak > 0.24 ? 13 : 12));
+                      outChar = RAMP_LIGHT[Math.floor(clamp(0.35 + lt * 0.65, 0, 0.99) * RAMP_LIGHT.length)];
+                    } else {
+                      outColor = lt > 0.76 ? 15 : (lt > 0.42 ? 13 : 11);
+                      outChar = RAMP_LIGHT[Math.floor(clamp(0.28 + lt * 0.72, 0, 0.99) * RAMP_LIGHT.length)];
+                    }
+                  } else if (lum > 0.22) {
+                    const lt = clamp((lum - 0.22) / 0.32, 0, 1);
+                    const hatched = lt * (0.72 + 0.28 * diagWave);
+                    outColor = hatched > 0.68 ? 10 : (hatched > 0.42 ? 4 : 3);
+                    outChar = RAMP_MAIN[Math.floor(clamp(0.25 + hatched * 0.65, 0, 0.99) * RAMP_MAIN.length)];
+                  } else if (lum > 0.055) {
+                    const lt = clamp((lum - 0.055) / 0.165, 0, 1);
+                    if (isPureAscii || diagWave > 0.45) {
+                      outColor = lt > 0.52 ? 3 : 2;
+                      outChar = RAMP_HATCH[Math.floor(clamp(0.18 + lt * 0.72, 0, 0.99) * RAMP_HATCH.length)];
+                    }
+                  }
+                }
+              }
+
+              if (distToSeam < 0.28 && diagWave > 0.35) {
+                outColor = distToSeam < 0.10 ? 15 : 8;
+                outChar = distToSeam < 0.10 ? '=' : '-';
+              } else if (outColor === 0 && (isPureAscii || !state.showScene)) {
+                const uNormBg = (cxPx - W * 0.5) / (W * 0.54);
+                const bgDist = Math.hypot(uNormBg * 1.1, vNormBg * 0.98);
+                const bgVig = clamp(1 - (bgDist - 0.18) / 0.98, 0, 1);
+                const hatch = bgVig * bgVig * (0.28 + 0.72 * diagWave);
+                if (hatch > 0.16) {
+                  outColor = hatch > 0.62 ? 3 : (hatch > 0.34 ? 2 : 1);
+                  outChar = RAMP_HATCH[Math.floor(clamp(hatch, 0, 0.99) * RAMP_HATCH.length)];
+                }
+              }
+
+              if (outColor !== 0 && outChar !== ' ') {
+                const gi = GLYPH_INDEX.get(outChar);
+                if (gi !== undefined) {
+                  ctx.drawImage(
+                    curAtlas,
+                    gi * cw, outColor * ch, cw, ch,
+                    dxPx + glitchShiftX, dyPx, drawStepX, drawStepY
+                  );
+                }
+              }
+            }
+          }
+          ctx.restore();
+        }
+
+        // Virtual scroll scan-curtain seam glow
+        if (transitioning) {
+          const seamStrength = Math.sin(t * Math.PI);
+          const seamGrad = ctx.createLinearGradient(0, seamY - 38 * dpr, 0, seamY + 38 * dpr);
+          seamGrad.addColorStop(0, 'rgba(0,0,0,0)');
+          seamGrad.addColorStop(0.45, `${domSpec.glowSoft}${0.32 * seamStrength})`);
+          seamGrad.addColorStop(0.50, `${domSpec.glowCore}${0.78 * seamStrength})`);
+          seamGrad.addColorStop(0.55, `${domSpec.glowSoft}${0.32 * seamStrength})`);
+          seamGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.fillStyle = seamGrad;
+          ctx.fillRect(0, seamY - 38 * dpr, W, 76 * dpr);
+          ctx.restore();
+        }
+
+        // 5. Layer 3: Foreground Particles + Cursor Trail Sparks + Per-World Domain Expansion
+        if (state.showScene) {
+          drawParticles(true, domSpec, timeSec, W, H, state.mouseX, state.mouseY);
+        }
+        if (state.domainAmt > 0.02) {
+          drawDomainExpansion(domSpec, state.domainAmt, timeSec, W, H, dpr, transitioning ? null : rectA);
+        }
+
+        // 6. Layer 4: Electric Stutter Overlay ("电流卡卡断")
+        if (state.zap.active) {
+          drawElectricStutterOverlay(zapEnv, domSpec, W, H, dpr);
+        }
+
+        // Cinematic obsidian vignette (cached across frames!)
+        if (!cachedVig || cachedVig.w !== W || cachedVig.h !== H) {
+          const vg = ctx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.28, W * 0.5, H * 0.5, Math.max(W, H) * 0.74);
+          vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+          vg.addColorStop(0.75, 'rgba(3, 2, 4, 0.30)');
+          vg.addColorStop(1, 'rgba(3, 2, 4, 0.88)');
+          cachedVig = { w: W, h: H, grad: vg };
+        }
+        ctx.fillStyle = cachedVig.grad;
+        ctx.fillRect(0, 0, W, H);
+
+        requestAnimationFrame(render);
+      }
+
+      // =====================================================================
+      // 13. Events: Wheel, Pointer/Wind, Sleep/Wake, Drag-Drop, Snapshot & Keys
+      // =====================================================================
+      window.addEventListener('wheel', (e) => {
+        if (inDungeon) return;
+        if (window.EclipseLobby && window.EclipseLobby.isDrawerOpen()) return;
+        e.preventDefault();
+        registerUserActivity();
+        dismissScrollCue();
+        const dy = e.deltaY;
+        if (Math.abs(dy) < 1) return;
+
+        const now = performance.now();
+        if (Math.abs(dy) >= 45) {
+          if (now - state.lastWheelStepAt > 145) {
+            state.lastWheelStepAt = now;
+            const dir = dy > 0 ? 1 : -1;
+            state.scrollTarget = Math.round(state.scrollTarget) + dir;
+            state.cycleElapsed = 0;
+            playScrollWhoosh(dir);
+          }
+        } else {
+          state.scrollTarget += dy * 0.0026;
+          state.cycleElapsed = 0;
+          clearTimeout(state.snapTimer);
+          state.snapTimer = setTimeout(() => {
+            state.scrollTarget = Math.round(state.scrollTarget);
+          }, 150);
+        }
+      }, { passive: false });
+
+      function updatePointer(clientX, clientY) {
+        registerUserActivity();
+        const nx = clamp(clientX / Math.max(1, state.w), 0, 1);
+        const ny = clamp(clientY / Math.max(1, state.h), 0, 1);
+        const dvx = (nx - state.ptrNormX) * 24;
+        const dvy = (ny - state.ptrNormY) * 24;
+        state.ptrVx = clamp(state.ptrVx * 0.4 + dvx * 0.6, -12, 12);
+        state.ptrVy = clamp(state.ptrVy * 0.4 + dvy * 0.6, -12, 12);
+        state.ptrNormX = nx;
+        state.ptrNormY = ny;
+
+        // Fast swipe spawns delicate sparks!
+        if (state.pointerActive && Math.hypot(dvx, dvy) > 0.55) {
+          spawnTrailSpark(nx, ny, dvx, dvy);
+        }
+
+        state.pointerActive = true;
+        state.targetX = (nx - 0.5) * 2;
+        state.targetY = (ny - 0.5) * 2;
+      }
+
+      window.addEventListener('pointermove', (e) => {
+        updatePointer(e.clientX, e.clientY);
+        if (state.touchDown && e.pointerType === 'touch') {
+          const dy = state.touchLastY - e.clientY;
+          state.touchLastY = e.clientY;
+          if (Math.abs(e.clientY - state.touchStartY) > 10) {
+            state.touchMoved = true;
+            dismissScrollCue();
+          }
+          state.scrollTarget += dy / (state.h * 0.42);
+        }
+      }, { passive: true });
+
+      let canvasDownAt = 0, canvasDownX = 0, canvasDownY = 0;
+      canvas.addEventListener('pointerdown', (e) => {
+        updatePointer(e.clientX, e.clientY);
+        canvasDownAt = performance.now();
+        canvasDownX = e.clientX;
+        canvasDownY = e.clientY;
+        if (e.pointerType === 'touch') {
+          state.touchDown = true;
+          state.touchStartY = e.clientY;
+          state.touchLastY = e.clientY;
+          state.touchMoved = false;
+        } else {
+          state.holding = true;
+          triggerBlink();
+        }
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        const wasShortTap = canvasDownAt > 0 && (performance.now() - canvasDownAt) < 240 && Math.hypot(e.clientX - canvasDownX, e.clientY - canvasDownY) < 12;
+        canvasDownAt = 0;
+        if (state.touchDown) {
+          state.touchDown = false;
+          if (!state.touchMoved) {
+            triggerBlink();
+            if (!inDungeon && window.EclipseLobby) window.EclipseLobby.triggerHeroSpeech();
+          } else {
+            const totalDrag = state.touchStartY - e.clientY;
+            if (Math.abs(totalDrag) > state.h * 0.10) {
+              const dir = totalDrag > 0 ? 1 : -1;
+              state.scrollTarget = dir > 0
+                ? Math.ceil(state.scrollTarget - 0.15)
+                : Math.floor(state.scrollTarget + 0.15);
+              state.cycleElapsed = 0;
+              playScrollWhoosh(dir);
+            } else {
+              state.scrollTarget = Math.round(state.scrollTarget);
+            }
+          }
+        } else if (wasShortTap && !inDungeon && window.EclipseLobby) {
+          window.EclipseLobby.triggerHeroSpeech();
+        }
+        state.holding = false;
+      });
+
+      window.addEventListener('pointercancel', () => {
+        state.touchDown = false;
+        state.holding = false;
+        state.scrollTarget = Math.round(state.scrollTarget);
+      });
+
+      window.addEventListener('mouseleave', () => {
+        state.pointerActive = false;
+        state.holding = false;
+      });
+
+      window.addEventListener('blur', () => {
+        state.windowBlurred = true;
+        state.holding = false;
+      });
+
+      window.addEventListener('focus', () => {
+        state.windowBlurred = false;
+        registerUserActivity();
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          state.windowBlurred = false;
+          registerUserActivity();
+        }
+      });
+
+      // Drag & Drop Custom Anime Image
+      let dragDepth = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth++;
+        dropOverlay.classList.add('active');
+      });
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropOverlay.classList.remove('active');
+      });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        dropOverlay.classList.remove('active');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) loadCustomPortraitFile(file);
+      });
+
+      // Top-right micro-button actions
+      btnMode.addEventListener('click', () => { registerUserActivity(); triggerElectricModeSwitch(); });
+
+      function toggleAutoCycle() {
+        registerUserActivity();
+        state.autoCycle = !state.autoCycle;
+        state.cycleElapsed = 0;
+        btnAuto.classList.toggle('active', state.autoCycle);
+        btnAuto.textContent = state.autoCycle ? '5s 轮播' : '手动';
+        cycleTrack.style.opacity = state.autoCycle ? '1' : '0.2';
+      }
+      btnAuto.addEventListener('click', toggleAutoCycle);
+
+      function toggleAudio() {
+        registerUserActivity();
+        if (!audio.enabled) {
+          if (ensureAudio()) {
+            audio.enabled = true;
+            btnAudio.classList.add('active');
+            btnAudio.textContent = '音效开';
+            playWakeChime();
+            showToast('已开启 Web Audio 合成电流与空间音效');
+          }
+        } else {
+          audio.enabled = false;
+          setDomainHum(false);
+          btnAudio.classList.remove('active');
+          btnAudio.textContent = '静音';
+        }
+      }
+      btnAudio.addEventListener('click', toggleAudio);
+
+      function toggleClock() {
+        registerUserActivity();
+        state.showClock = !state.showClock;
+        btnClock.classList.toggle('active', state.showClock);
+      }
+      btnClock.addEventListener('click', toggleClock);
+
+      function toggleScene() {
+        registerUserActivity();
+        state.showScene = !state.showScene;
+        btnScene.classList.toggle('active', state.showScene);
+        btnScene.textContent = state.showScene ? '场景' : '纯黑';
+      }
+      btnScene.addEventListener('click', toggleScene);
+
+      function toggleDensity() {
+        registerUserActivity();
+        state.highDensity = !state.highDensity;
+        btnDensity.classList.toggle('active', state.highDensity);
+        resize();
+      }
+      btnDensity.addEventListener('click', toggleDensity);
+
+      function exportWallpaperSnapshot() {
+        registerUserActivity();
+        const styleId = STYLE_ORDER[state.activeIndex] || 'stage';
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const link = document.createElement('a');
+        link.download = `anime-ascii-${styleId}-${state.mode}-${ts}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        showToast(`已导出纯净壁纸 PNG (${canvas.width}×${canvas.height})`);
+      }
+      btnSnap.addEventListener('click', exportWallpaperSnapshot);
+
+      function toggleChrome() {
+        state.hudHidden = !state.hudHidden;
+        chapterHead.classList.toggle('chrome-hidden', state.hudHidden);
+        cornerTools.classList.toggle('chrome-hidden', state.hudHidden);
+        scrollRail.classList.toggle('chrome-hidden', state.hudHidden);
+        btnEnterDungeon.classList.toggle('chrome-hidden', state.hudHidden); if (commDock) commDock.classList.toggle('chrome-hidden', state.hudHidden);
+        if (window.EclipseLobby) window.EclipseLobby.setChromeHidden(state.hudHidden);
+      }
+      const btnPure = document.getElementById('btn-pure');
+      if (btnPure) btnPure.addEventListener('click', toggleChrome);
+
+      const commDock = document.getElementById('comm-dock');
+      function postToCommercial(tab) {
+        registerUserActivity();
+        dismissScrollCue();
+        const rawId = STYLE_ORDER[state.activeIndex] || 'cyber';
+        const heroId = ['cyber', 'crimson', 'frost', 'jade'].includes(rawId) ? rawId : 'cyber';
+        playElectricZapSound();
+        setDomainHum(false);
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'ECLIPSE_NAV', tab, heroId }, '*');
+        }
+      }
+      if (commDock) {
+        commDock.querySelectorAll('.comm-dock-btn').forEach((btn) => {
+          btn.addEventListener('click', () => postToCommercial(btn.dataset.tab || 'dungeons'));
+        });
+      }
+      function enterDungeonWithCurrentHero() {
+        postToCommercial('play');
+      }
+
+      btnEnterDungeon.addEventListener('click', () => enterDungeonWithCurrentHero('sanctum', 'normal'));
+
+      if (window.EclipseDungeon) {
+        window.EclipseDungeon.init({
+          isAudioEnabled: () => audio.enabled,
+          onExitDungeon: () => {
+            inDungeon = false;
+            state.cycleElapsed = 0;
+            registerUserActivity();
+            if (window.EclipseLobby) window.EclipseLobby.setDungeonActive(false);
+          }
+        });
+      }
+
+      if (window.EclipseLobby) {
+        window.EclipseLobby.init({
+          isAudioEnabled: () => audio.enabled,
+          getActiveStyleId: () => STYLE_ORDER[state.activeIndex] || 'cyber',
+          getStyleOrder: () => STYLE_ORDER.slice(),
+          selectStyleById: (id) => {
+            const idx = STYLE_ORDER.indexOf(id);
+            if (idx >= 0) scrollToIndex(idx);
+          },
+          launchDungeon: (mode, diff) => enterDungeonWithCurrentHero(mode || 'sanctum', diff || 'normal'),
+          toggleChrome: () => toggleChrome(),
+          getStageState: () => ({
+            mode: state.mode,
+            autoCycle: state.autoCycle,
+            audio: audio.enabled,
+            showClock: state.showClock,
+            showScene: state.showScene,
+            highDensity: state.highDensity
+          }),
+          setStageMode: (m) => triggerElectricModeSwitch(m, false),
+          toggleAuto: () => toggleAutoCycle(),
+          toggleAudio: () => toggleAudio(),
+          toggleClock: () => toggleClock(),
+          toggleScene: () => toggleScene(),
+          toggleDensity: () => toggleDensity(),
+          exportSnap: () => exportWallpaperSnapshot(),
+          importCustomFile: (file) => loadCustomPortraitFile(file)
+        });
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (inDungeon) return;
+        if (e.key === 'Escape' && window.EclipseLobby && window.EclipseLobby.isDrawerOpen()) {
+          e.preventDefault();
+          window.EclipseLobby.closeDrawer();
+          return;
+        }
+        registerUserActivity();
+        if (e.key === 'Enter') { e.preventDefault(); enterDungeonWithCurrentHero('standard'); }
+        else if (e.code === 'Space') { e.preventDefault(); triggerBlink(); }
+        else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S' || e.key === 'e' || e.key === 'E') scrollToDelta(1);
+        else if (e.key === 'ArrowUp'   || e.key === 'w' || e.key === 'W' || e.key === 'q' || e.key === 'Q') scrollToDelta(-1);
+        else if (e.key === '1') triggerElectricModeSwitch('ascii', false);
+        else if (e.key === '2') triggerElectricModeSwitch('glitch', false);
+        else if (e.key === '3') triggerElectricModeSwitch('hybrid', false);
+        else if (e.key === '4') triggerElectricModeSwitch('anime', false);
+        else if (e.key === 'a' || e.key === 'A') toggleAutoCycle();
+        else if (e.key === 'm' || e.key === 'M') toggleAudio();
+        else if (e.key === 'c' || e.key === 'C') toggleClock();
+        else if (e.key === 'b' || e.key === 'B') toggleScene();
+        else if (e.key === 'd' || e.key === 'D') toggleDensity();
+        else if (e.key === 'p' || e.key === 'P') exportWallpaperSnapshot();
+        else if (e.key === 'h' || e.key === 'H') toggleChrome();
+      });
+
+      window.addEventListener('resize', resize);
+      rebuildScrollRail();
+      preloadAllStyles();
+      const _initH = new URLSearchParams(location.search).get('hero'); const _initIdx = STYLE_ORDER.indexOf(_initH); if (_initIdx > 0) { state.scrollPos = _initIdx; state.scrollTarget = _initIdx; syncChromeToStyle(_initIdx); } else { syncChromeToStyle(0); }
+      resize();
+      requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>
