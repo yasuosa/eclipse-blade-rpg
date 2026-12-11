@@ -27,11 +27,12 @@ import { DungeonView } from './components/DungeonView';
 import { GearForgePanel } from './components/GearForgePanel';
 import { HeroSelectPanel } from './components/HeroSelectPanel';
 import { LoadingOverlay } from './components/LoadingOverlay';
+import { MobaView } from './components/MobaView';
 import { QuestStoryPanel } from './components/QuestStoryPanel';
 import { SkillsDojoPanel } from './components/SkillsDojoPanel';
 
 type HubTab = 'dungeons' | 'quests' | 'forge' | 'skills' | 'heroes' | 'codex';
-type ScreenMode = 'home' | 'hub' | 'dungeon';
+type ScreenMode = 'home' | 'hub' | 'dungeon' | 'moba';
 
 export function App() {
   const {
@@ -123,6 +124,8 @@ export function App() {
         bgmPlayer.unlock();
         if (d.tab === 'play') {
           setScreen('dungeon');
+        } else if (d.tab === 'moba') {
+          setScreen('moba');
         } else {
           const validTabs: HubTab[] = ['dungeons', 'quests', 'forge', 'skills', 'heroes', 'codex'];
           setTab(validTabs.includes(d.tab) ? d.tab : 'dungeons');
@@ -175,6 +178,38 @@ export function App() {
     );
   }
 
+  // 2B. FULL-SCREEN 4v4 LEAGUE-STYLE MOBA MODE (蚀界峡谷 // ECLIPSE RIFT)
+  if (screen === 'moba') {
+    return (
+      <MobaView
+        heroId={heroId}
+        audioEnabled={save.audioEnabled}
+        bgmEnabled={save.bgmEnabled}
+        touchSettings={save.touchSettings}
+        onToggleAudio={toggleAudio}
+        onToggleBgm={toggleBgm}
+        onCommitMobaRewards={(rewards) => {
+          commitDungeonRewards({
+            heroId,
+            dungeonId: 'sanctum',
+            won: rewards.won,
+            grade: rewards.won ? 'SSS' : 'A',
+            goldEarned: rewards.goldEarned,
+            shardsEarned: rewards.shardsEarned,
+            expEarned: rewards.expEarned,
+            kills: rewards.kills,
+            maxCombo: 0,
+            wave: 1,
+            droppedGear: rewards.droppedGear,
+            potHpLeft: save.potHp,
+            potMpLeft: save.potMp,
+          });
+        }}
+        onExitToTown={() => setScreen('hub')}
+      />
+    );
+  }
+
   // 3. COMMERCIAL 3-COLUMN TOWN HUB
   return (
     <div className="client-shell">
@@ -205,6 +240,14 @@ export function App() {
         </div>
 
         <div className="res-group">
+          <button
+            className="btn-gold"
+            style={{ padding: '5px 11px', fontSize: 11.5 }}
+            onClick={() => setScreen('moba')}
+            title="进入英雄联盟风格 4v4 蚀界峡谷 MOBA 对战"
+          >
+            🏟️ 峡谷 MOBA
+          </button>
           <div className="res-pill gs" title="综合战力评分">
             ⚔️ <span className="res-lbl">战力 </span>{activeStats.gearScore}
           </div>
@@ -379,10 +422,15 @@ export function App() {
               );
             })()}
 
-            <button className="btn-primary" style={{ width: '100%', padding: '12px 16px', fontSize: 14 }} onClick={() => setScreen('dungeon')}>
-              <Flame size={17} />
-              立即进入 2.5D 深渊地下城
-            </button>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button className="btn-primary" style={{ width: '100%', padding: '11px 10px', fontSize: 13 }} onClick={() => setScreen('dungeon')}>
+                <Flame size={15} />
+                2.5D 深渊地下城
+              </button>
+              <button className="btn-gold" style={{ width: '100%', padding: '11px 10px', fontSize: 13 }} onClick={() => setScreen('moba')}>
+                🏟️ 4v4 蚀界峡谷
+              </button>
+            </div>
           </div>
         </section>
 
