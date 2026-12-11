@@ -1577,14 +1577,14 @@
             entry.matted = buildMattedCanvas(pImg, spec, false);
             entry.pReady = true;
           };
-          pImg.src = `/assets/portraits/portrait_${id}.jpg`;
+          pImg.src = `./assets/portraits/portrait_${id}.jpg`;
 
           const bImg = new Image();
           bImg.onload = () => {
             entry.backdrop = bImg;
             entry.bReady = true;
           };
-          bImg.src = `/assets/scenes/scene_${id}.jpg`;
+          bImg.src = `./assets/scenes/scene_${id}.jpg`;
         }
       }
 

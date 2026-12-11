@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Gamepad2, LogOut, Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, LogOut, Maximize2, Minimize2, Music, Sliders, Volume2, VolumeX } from 'lucide-react';
 import { ASSETS_MANIFEST } from '../data/assetsManifest';
 import {
   DIFFICULTIES,
@@ -13,9 +13,11 @@ import {
   rollEquipmentDrop,
   RunRelic,
 } from '../data/gameData';
+import { bgmPlayer } from '../engine/bgm';
 import { DungeonEndSummary, DungeonEngine, HudSnapshot } from '../engine/DungeonEngine';
 import { playSfx } from '../engine/sfx';
-import { ComputedHeroStats } from '../state/useGameStore';
+import { ComputedHeroStats, TouchSettings } from '../state/useGameStore';
+import { LoadingOverlay } from './LoadingOverlay';
 import { MobileTouchControls } from './MobileTouchControls';
 
 export interface DungeonRewardPayload {
@@ -27,6 +29,8 @@ export interface DungeonRewardPayload {
   kills: number;
   maxCombo: number;
   wave: number;
+  witchDodges?: number;
+  enemyKillsByType?: Record<string, number>;
   droppedGear: GearItem[];
   potHpLeft: number;
   potMpLeft: number;
@@ -41,7 +45,11 @@ interface DungeonViewProps {
   potHp: number;
   potMp: number;
   audioEnabled: boolean;
+  bgmEnabled: boolean;
+  touchSettings: TouchSettings;
   onToggleAudio: () => void;
+  onToggleBgm: () => void;
+  onUpdateTouch: (patch: Partial<TouchSettings>) => void;
   onCommitRewards: (payload: DungeonRewardPayload) => void;
   onExitToTown: () => void;
 }
@@ -66,7 +74,11 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
   potHp,
   potMp,
   audioEnabled,
+  bgmEnabled,
+  touchSettings,
   onToggleAudio,
+  onToggleBgm,
+  onUpdateTouch,
   onCommitRewards,
   onExitToTown,
 }) => {
@@ -81,6 +93,8 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
   const [flipCards, setFlipCards] = useState<FlipOption[]>([]);
   const [pickedFlip, setPickedFlip] = useState<number | null>(null);
   const [runNonce, setRunNonce] = useState(0);
+  const [showTouchPrefs, setShowTouchPrefs] = useState(false);
+  const [isFs, setIsFs] = useState<boolean>(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
   const [touchMode, setTouchMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.innerWidth <= 960 || window.matchMedia('(pointer: coarse)').matches;
@@ -96,9 +110,22 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
       if (mobile) setTouchMode(true);
       setShowPortraitTip((prev) => prev && window.innerWidth < window.innerHeight);
     };
+    const onFsChange = () => setIsFs(Boolean(document.fullscreenElement));
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
   }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   const kit = HERO_KITS[heroId];
   const dgSpec = DUNGEONS.find((d) => d.id === dungeonId) || DUNGEONS[0];
@@ -107,6 +134,10 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
   useEffect(() => {
     engineRef.current?.setAudio(audioEnabled);
   }, [audioEnabled]);
+
+  useEffect(() => {
+    engineRef.current?.setHaptics(touchSettings.haptics);
+  }, [touchSettings.haptics]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -121,9 +152,10 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
 
     const eng = new DungeonEngine(
       host,
-      { heroId, dungeonId, difficultyId, stats, potHp, potMp, audioEnabled },
+      { heroId, dungeonId, difficultyId, stats, potHp, potMp, audioEnabled, hapticsEnabled: touchSettings.haptics },
       {
         onHudUpdate: (snap) => setHud(snap),
+        onBgmMode: (mode) => bgmPlayer.setMode(mode),
         onBanner: (text) => {
           setBanner(text);
           window.clearTimeout(bannerTimer);
@@ -190,6 +222,8 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
       kills: summary.kills,
       maxCombo: summary.maxCombo,
       wave: summary.wave,
+      witchDodges: summary.witchDodges,
+      enemyKillsByType: summary.enemyKillsByType,
       droppedGear: allGear,
       potHpLeft: summary.potHpLeft,
       potMpLeft: summary.potMpLeft,
@@ -254,6 +288,7 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
 
   return (
     <div className="dungeon-screen">
+      <LoadingOverlay />
       <div ref={hostRef} className="dungeon-canvas-wrap" />
 
       {/* Top-Left Hero Status + Multi-Bar Boss HP */}
@@ -273,7 +308,10 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
                 </span>
               )}
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-dim)', fontFamily: 'ui-monospace, monospace' }}>
+            <div
+              className="hud-hero-room-sub"
+              style={{ fontSize: 10.5, color: 'var(--text-dim)', fontFamily: 'ui-monospace, monospace' }}
+            >
               {hud?.roomLabel || dgSpec.name} · 🪙{hud?.gold ?? 0} · 💎{hud?.shards ?? 0}
             </div>
             {/* Compact Mobile HP/MP/Energy bars directly under hero chip when Touch Controls replace bottom desktop HUD */}
@@ -292,6 +330,14 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
           </div>
         </div>
         {renderBossBar()}
+        {hud && (hud.witchTime > 0 || hud.shadowBuffT > 0 || hud.asuraBerserk || hud.gamepadConnected) && (
+          <div className="status-buff-row">
+            {hud.witchTime > 0 && <span className="buff-pill witch">⏱️ 魔女时间 {hud.witchTime.toFixed(1)}s</span>}
+            {hud.shadowBuffT > 0 && <span className="buff-pill shadow">🌑 幽魂极速 {hud.shadowBuffT.toFixed(1)}s</span>}
+            {hud.asuraBerserk && <span className="buff-pill asura">🩸 修罗狂化 +35%ATK</span>}
+            {hud.gamepadConnected && <span className="buff-pill gp">🎮 手柄已连接</span>}
+          </div>
+        )}
         {hud && hud.relics.length > 0 && (
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
             {hud.relics.map((r, i) => (
@@ -305,24 +351,113 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
 
       {/* Top-Right Controls, FPS Telemetry, Interactive Grid Minimap & DMC Combo */}
       <div className="hud-top-right">
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div className="hud-ctrl-bar">
           <span className="res-pill hud-fps-pill" style={{ padding: '4px 9px', fontSize: 11, color: '#5cff9d' }}>
             WebGL2 · {hud?.fps ?? 60} FPS
           </span>
           <button
-            className={`icon-btn ${touchMode ? 'active-touch-btn' : ''}`}
+            className={`icon-btn hud-desktop-only ${touchMode ? 'active-touch-btn' : ''}`}
             onClick={() => setTouchMode((v) => !v)}
             title="开启/关闭手机虚拟摇杆与触控技能盘"
           >
             <Gamepad2 size={15} />
           </button>
-          <button className="icon-btn" onClick={onToggleAudio} title="开关音效">
+          <button
+            className={`icon-btn ${showTouchPrefs ? 'active-touch-btn' : ''}`}
+            onClick={() => setShowTouchPrefs((v) => !v)}
+            title="战斗设置（摇杆缩放、透明、震动、BGM/音效与全屏）"
+          >
+            <Sliders size={15} />
+          </button>
+          <button
+            className={`icon-btn hud-desktop-only ${bgmEnabled ? 'active-touch-btn' : ''}`}
+            onClick={onToggleBgm}
+            title="开关动态合成 BGM"
+          >
+            <Music size={15} />
+          </button>
+          <button className="icon-btn hud-desktop-only" onClick={onToggleAudio} title="开关音效">
             {audioEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
+          <button className="icon-btn hud-desktop-only" onClick={toggleFullscreen} title="切换全屏沉浸模式">
+            {isFs ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
           <button className="btn-ghost" onClick={() => onExitToTown()} style={{ padding: '6px 9px', fontSize: 11.5 }}>
             <LogOut size={13} /> 城镇
           </button>
         </div>
+
+        {showTouchPrefs && (
+          <div className="touch-settings-popover">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, fontWeight: 900, color: 'var(--accent)' }}>
+              <span>⚙️ 战斗与触控设置</span>
+              <button onClick={() => setShowTouchPrefs(false)} style={{ color: '#94a3b8', fontSize: 13 }}>✕</button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <button
+                className={`btn-ghost ${bgmEnabled ? 'active-touch-btn' : ''}`}
+                style={{ justifyContent: 'center', fontSize: 11, padding: '5px 6px' }}
+                onClick={onToggleBgm}
+              >
+                🎵 BGM：{bgmEnabled ? '开' : '关'}
+              </button>
+              <button
+                className={`btn-ghost ${audioEnabled ? 'active-touch-btn' : ''}`}
+                style={{ justifyContent: 'center', fontSize: 11, padding: '5px 6px' }}
+                onClick={onToggleAudio}
+              >
+                🔊 音效：{audioEnabled ? '开' : '关'}
+              </button>
+              <button
+                className={`btn-ghost ${touchMode ? 'active-touch-btn' : ''}`}
+                style={{ justifyContent: 'center', fontSize: 11, padding: '5px 6px' }}
+                onClick={() => setTouchMode((v) => !v)}
+              >
+                🎮 摇杆：{touchMode ? '开' : '关'}
+              </button>
+              <button
+                className={`btn-ghost ${isFs ? 'active-touch-btn' : ''}`}
+                style={{ justifyContent: 'center', fontSize: 11, padding: '5px 6px' }}
+                onClick={toggleFullscreen}
+              >
+                ⛶ {isFs ? '退全屏' : '全屏'}
+              </button>
+            </div>
+            {touchMode && (
+              <>
+                <label>
+                  <span>按键缩放 {Math.round(touchSettings.scale * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.25}
+                    step={0.05}
+                    value={touchSettings.scale}
+                    onChange={(e) => onUpdateTouch({ scale: parseFloat(e.target.value) })}
+                  />
+                </label>
+                <label>
+                  <span>按键透明 {Math.round(touchSettings.opacity * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.45}
+                    max={1}
+                    step={0.05}
+                    value={touchSettings.opacity}
+                    onChange={(e) => onUpdateTouch({ opacity: parseFloat(e.target.value) })}
+                  />
+                </label>
+                <button
+                  className={`btn-ghost ${touchSettings.haptics ? 'active-touch-btn' : ''}`}
+                  style={{ width: '100%', justifyContent: 'center', fontSize: 11, padding: '5px 8px' }}
+                  onClick={() => onUpdateTouch({ haptics: !touchSettings.haptics })}
+                >
+                  📳 打击震动：{touchSettings.haptics ? '开' : '关'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         {hud && (
           <div className="minimap-box">
@@ -525,6 +660,7 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
         <MobileTouchControls
           heroId={heroId}
           hud={hud}
+          touchSettings={touchSettings}
           onMove={(mx, mz) => engineRef.current?.setTouchMove(mx, mz)}
           onAttackHold={(h) => engineRef.current?.setTouchHoldAttack(h)}
           onJump={() => engineRef.current?.triggerJumpFromHud()}
@@ -586,8 +722,8 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
                 <div className="stat-mini-v">{summary.sec}s</div>
               </div>
               <div className="stat-mini">
-                <div className="stat-mini-k">最高连击</div>
-                <div className="stat-mini-v" style={{ color: '#ffd43b' }}>{summary.maxCombo} HITS</div>
+                <div className="stat-mini-k">最高连击 / 极限闪避</div>
+                <div className="stat-mini-v" style={{ color: '#ffd43b' }}>{summary.maxCombo} · ⏱{summary.witchDodges}</div>
               </div>
               <div className="stat-mini">
                 <div className="stat-mini-k">获得金币 / 晶石</div>

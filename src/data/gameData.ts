@@ -3,6 +3,85 @@ export type DifficultyId = 'normal' | 'hard' | 'king';
 export type DungeonId = 'sanctum' | 'catacombs' | 'cathedral' | 'bossrush' | 'endless';
 export type EquipSlot = 'weapon' | 'armor' | 'accessory' | 'core';
 export type Rarity = 'rare' | 'unique' | 'legendary' | 'epic';
+export type SetId = 'thunder' | 'shadow' | 'asura';
+
+export interface SetBonusSpec {
+  id: SetId;
+  name: string;
+  enName: string;
+  color: string;
+  badge: string;
+  bonus2: string;
+  bonus4: string;
+}
+
+export const GEAR_SETS: Record<SetId, SetBonusSpec> = {
+  thunder: {
+    id: 'thunder',
+    name: '天御雷霆套',
+    enName: 'SKY THUNDER',
+    color: '#00e5ff',
+    badge: '⚡ 天御',
+    bonus2: '2件套：攻击力 +12%，普攻命中 35% 概率召唤天雷轰击（额外 80% 攻击电伤 + 破韧）',
+    bonus4: '4件套：全技能伤害 +25%，天雷触发率升至 65% 并连锁弹射邻近敌人！',
+  },
+  shadow: {
+    id: 'shadow',
+    name: '大幽魂暗影套',
+    enName: 'ABYSS SHADOW',
+    color: '#d946ef',
+    badge: '🌑 幽魂',
+    bonus2: '2件套：技能冷却 -15%，暴击率 +12%',
+    bonus4: '4件套：觉醒充能 +45%，释放 Q/E/R 获得 2.0s 暗影疾速与 +22% 技能增伤！',
+  },
+  asura: {
+    id: 'asura',
+    name: '血月修罗套',
+    enName: 'BLOOD ASURA',
+    color: '#ff3858',
+    badge: '🩸 修罗',
+    bonus2: '2件套：最大生命 +18%，攻击命中吸血 +4 HP',
+    bonus4: '4件套：生命低于 55% 时攻击力飙升 +35% 并持续回复血盾，重击必爆猩红烈焰！',
+  },
+};
+
+export interface EnemyCodexEntry {
+  type: 'stalker' | 'wraith' | 'reaper' | 'heavy' | 'boss' | 'boss_blade' | 'boss_archon';
+  name: string;
+  tier: string;
+  spriteKey: string;
+  desc: string;
+  weakness: string;
+}
+
+export const ENEMY_CODEX: EnemyCodexEntry[] = [
+  { type: 'stalker', name: '赛博潜行刺客', tier: '暗杀', spriteKey: 'stalker', desc: '高速穿梭于廊道间的隐匿机械忍者，蓄力后发动超高速居合突袭。', weakness: '浮空上挑可轻松打断其突刺节奏。' },
+  { type: 'wraith', name: '幽冥能面怨灵', tier: '术士', spriteKey: 'wraith', desc: '悬浮空中的裂纹能面妖灵，擅长在远距离释放紫红幽冥魂球。', weakness: '普攻可将魂球弹反（DEFLECT）秒杀本体！' },
+  { type: 'reaper', name: '深渊镰刀收割者', tier: '死神', spriteKey: 'reaper', desc: '手执猩红巨镰的深渊死神，擅长跨纵深大范围收割挥斩。', weakness: '闪避触发「极限魔女时间」可反打一套满爆发。' },
+  { type: 'heavy', name: '蚀界重甲领骑', tier: '重装 / 精英', spriteKey: 'heavy', desc: '身披黑曜圣甲的骑士，蓄力重砸期间拥有金色霸体。', weakness: '利用 R 无色大招迅速打空黄色韧性条破防！' },
+  { type: 'boss', name: '深渊绯红之瞳', tier: '领主 · 蚀界圣堂', spriteKey: 'boss', desc: '盘踞于洛兰蚀界圣堂深处的深渊之眼，掌握 Z 轴死光扫射与绯红陨石阵。', weakness: '看清地面红道上下走位躲避激光，弹反血球极速充能觉醒！' },
+  { type: 'boss_blade', name: '幽冥千刃剑魔', tier: '专属领主 · 咒印墓穴', spriteKey: 'reaper', desc: '咒印墓穴深处苏醒的剑道怨灵领主，精通三段高速全屏残影瞬斩与剑阵围剿。', weakness: '瞬斩前红线预警极明显，冲刺触发极限魔女时间是最佳破口！' },
+  { type: 'boss_archon', name: '血月圣堂大主教', tier: '终极领主 · 血月大教堂', spriteKey: 'boss', desc: '血月教堂最高裁决者，能召唤双轨神圣裁决光束矩阵与五重血月天罚。', weakness: '狂暴二阶段迅速开启 F 一次觉醒冻结并打崩韧性条！' },
+];
+
+export interface TitleBonus {
+  id: string;
+  name: string;
+  reqText: string;
+  bonusText: string;
+  atk?: number;
+  crit?: number;
+  maxHp?: number;
+}
+
+export const TITLE_CATALOG: TitleBonus[] = [
+  { id: 'first_blood', name: '蚀界初醒者', reqText: '默认初始称号', bonusText: 'HP +10', maxHp: 10 },
+  { id: 'slayer_50', name: '百魔斩灭者', reqText: '累计斩杀 50 名魔物', bonusText: '攻击 +6', atk: 6 },
+  { id: 'combo_30', name: '华丽连段宗师', reqText: '单局达成 30+ HITS 连击', bonusText: '暴击 +6%', crit: 0.06 },
+  { id: 'forge_10', name: '凯丽之友 (+10)', reqText: '任意装备强化至 +10 及以上', bonusText: '攻击 +8 · HP +20', atk: 8, maxHp: 20 },
+  { id: 'boss_hunter', name: '深渊破界者', reqText: '通关任意地下城 3 次以上', bonusText: '攻击 +10 · 暴击 +5%', atk: 10, crit: 0.05 },
+  { id: 'witch_master', name: '时间支配者', reqText: '累计触发 5 次极限闪避', bonusText: '暴击 +8%', crit: 0.08 },
+];
 
 export interface SkillSpec {
   slot: 0 | 1 | 2 | 3;
@@ -85,6 +164,7 @@ export interface GearItem {
   name: string;
   slot: EquipSlot;
   rarity: Rarity;
+  setId?: SetId;
   enhance: number; // 0..15
   baseStats: GearStats;
   flavor: string;
@@ -318,16 +398,16 @@ export const DUNGEONS: DungeonSpec[] = [
     id: 'catacombs', name: '咒印墓穴 · 幽冥回廊', enName: 'CURSED CATACOMBS',
     recLv: 'Lv.3+', recGs: 260, rooms: 8, themes: [2, 3], bossTheme: 4, baseScale: 1.28,
     goldBase: 420, shardBase: 26,
-    badge: '8 格多精英团本',
-    desc: '幽紫深层地下墓穴：重甲领骑与深渊镰刀收割者成群镇守，含双分支秘宝房与祭坛，史诗装备爆率显著提升！',
+    badge: '8 格团本 · 剑魔领主',
+    desc: '幽紫深层地下墓穴：重甲领骑与死神收割者成群镇守，终点迎战专属高速领主《幽冥千刃剑魔》（三段瞬斩+月牙刀阵）！',
     dropHint: '掉落：神器 ~ 史诗装备 · 大量深渊强化晶石',
   },
   {
     id: 'cathedral', name: '血月大教堂 · 终焉王座', enName: 'BLOOD-MOON CATHEDRAL',
     recLv: 'Lv.5+', recGs: 420, rooms: 9, themes: [3, 2], bossTheme: 4, baseScale: 1.56,
     goldBase: 680, shardBase: 45,
-    badge: '9 格终极远征',
-    desc: '最高规格 9 格血月大教堂深渊团本：高密度精英守卫房，终点直面狂暴强化版终极领主，必出高阶装备！',
+    badge: '9 格终极 · 血月主教',
+    desc: '最高规格 9 格血月大教堂深渊团本：终点迎战专属领主《血月圣堂大主教》（双轨圣光射线+六连血月天陨），必出高阶套装！',
     dropHint: '掉落：高概率传说 / 史诗毕业神装 · 翻牌双倍晶石',
   },
   {
@@ -516,15 +596,39 @@ export function rollEquipmentDrop(opts: {
   const name = pool[Math.floor(Math.random() * pool.length)];
   const flv = GEAR_FLAVORS[rarity][0];
 
+  // Assign authentic DNF Set Synergy on Unique(35%), Legendary(80%), Epic(100%)!
+  const setPool: SetId[] = ['thunder', 'shadow', 'asura'];
+  let setId: SetId | undefined;
+  if (rarity === 'epic' || (rarity === 'legendary' && Math.random() < 0.82) || (rarity === 'unique' && Math.random() < 0.35)) {
+    setId = setPool[Math.floor(Math.random() * setPool.length)];
+  }
+
   return {
     uid: `gear_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     name,
     slot,
     rarity,
+    setId,
     enhance: rarity === 'epic' && Math.random() < 0.25 ? 3 : 0,
     baseStats,
     flavor: flv,
     createdAt: Date.now(),
+  };
+}
+
+export function reforgeGearAffixes(item: GearItem): GearItem {
+  const rerolled = rollEquipmentDrop({
+    forcedSlot: item.slot,
+    guaranteedMinRarity: item.rarity,
+    tierScale: 1.12,
+  });
+  // Keep exact rarity, name, uid, enhance level; upgrade stats & potentially roll/keep a Set Tag!
+  const sets: SetId[] = ['thunder', 'shadow', 'asura'];
+  const nextSet = item.setId || (Math.random() < 0.65 ? sets[Math.floor(Math.random() * sets.length)] : undefined);
+  return {
+    ...item,
+    setId: nextSet,
+    baseStats: rerolled.baseStats,
   };
 }
 

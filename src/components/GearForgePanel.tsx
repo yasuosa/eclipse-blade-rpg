@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Hammer, Package, Sparkles, Trash2 } from 'lucide-react';
+import { Hammer, Package, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   calcGearScore,
   EquipSlot,
+  GEAR_SETS,
   GearItem,
   getEffectiveGearStats,
   getEnhanceRule,
   RARITY_META,
+  SetId,
   SLOT_META,
 } from '../data/gameData';
 import { EnhanceResult } from '../state/useGameStore';
@@ -14,12 +16,14 @@ import { EnhanceResult } from '../state/useGameStore';
 interface GearForgePanelProps {
   equipped: Record<EquipSlot, GearItem | null>;
   inventory: GearItem[];
+  sets: Record<SetId, number>;
   gold: number;
   shards: number;
   onEquip: (uid: string) => void;
   onUnequip: (slot: EquipSlot) => void;
   onDismantle: (uid: string) => void;
   onEnhance: (slot: EquipSlot) => EnhanceResult;
+  onReforge: (slot: EquipSlot) => { ok: boolean; message: string };
   onCraftBox: () => GearItem | null;
 }
 
@@ -39,12 +43,14 @@ function formatStatsLine(item: GearItem): string[] {
 export const GearForgePanel: React.FC<GearForgePanelProps> = ({
   equipped,
   inventory,
+  sets,
   gold,
   shards,
   onEquip,
   onUnequip,
   onDismantle,
   onEnhance,
+  onReforge,
   onCraftBox,
 }) => {
   const [selectedSlot, setSelectedSlot] = useState<EquipSlot>('weapon');
@@ -56,6 +62,11 @@ export const GearForgePanel: React.FC<GearForgePanelProps> = ({
 
   const handleForge = () => {
     const res = onEnhance(selectedSlot);
+    setForgeMsg({ ok: res.ok, text: res.message });
+  };
+
+  const handleReforge = () => {
+    const res = onReforge(selectedSlot);
     setForgeMsg({ ok: res.ok, text: res.message });
   };
 
@@ -103,6 +114,48 @@ export const GearForgePanel: React.FC<GearForgePanelProps> = ({
         </div>
       )}
 
+      {/* Active DNF Epic Set Synergy Bar */}
+      <div className="set-synergy-strip">
+        {(['thunder', 'shadow', 'asura'] as SetId[]).map((sid) => {
+          const meta = GEAR_SETS[sid];
+          const count = sets[sid] || 0;
+          return (
+            <div
+              key={sid}
+              className="set-synergy-chip"
+              style={{
+                borderColor: count >= 2 ? meta.color : 'rgba(255,255,255,0.12)',
+                background: count >= 2 ? 'rgba(18, 15, 32, 0.88)' : 'rgba(10, 9, 18, 0.6)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontWeight: 900, color: meta.color, fontSize: 12 }}>
+                  {meta.badge} · {meta.name}
+                </span>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 900,
+                    padding: '1px 6px',
+                    borderRadius: 99,
+                    background: count >= 2 ? meta.color : 'rgba(255,255,255,0.1)',
+                    color: count >= 2 ? '#05040a' : '#94a3b8',
+                  }}
+                >
+                  {count}/4
+                </span>
+              </div>
+              <div style={{ fontSize: 10.5, color: count >= 2 ? '#e2e8f0' : '#64748b' }}>
+                {meta.bonus2}
+              </div>
+              <div style={{ fontSize: 10.5, color: count >= 4 ? '#ffd43b' : '#64748b' }}>
+                {meta.bonus4}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
       <div className="forge-layout">
         {/* Left: 4 Equipped Slots */}
         <div className="box-panel">
@@ -135,7 +188,24 @@ export const GearForgePanel: React.FC<GearForgePanelProps> = ({
                   </div>
                   {it ? (
                     <>
-                      <div style={{ fontSize: 13.5, fontWeight: 900, color: rm!.color }}>{it.name}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 900, color: rm!.color }}>{it.name}</span>
+                        {it.setId && (
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 900,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: 'rgba(0,0,0,0.62)',
+                              border: `1px solid ${GEAR_SETS[it.setId].color}`,
+                              color: GEAR_SETS[it.setId].color,
+                            }}
+                          >
+                            {GEAR_SETS[it.setId].badge}
+                          </span>
+                        )}
+                      </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
                         {formatStatsLine(it).map((line) => (
                           <span
@@ -235,6 +305,23 @@ export const GearForgePanel: React.FC<GearForgePanelProps> = ({
                   👑 已达终极强化 +15 · 金虹神光完全觉醒！
                 </div>
               )}
+
+              <button
+                className="btn-ghost"
+                style={{
+                  width: '100%',
+                  justifyContent: 'center',
+                  borderColor: 'rgba(192, 132, 252, 0.5)',
+                  color: '#e9d5ff',
+                  marginTop: 4,
+                }}
+                disabled={gold < 160 || shards < 12}
+                onClick={handleReforge}
+                title="保留强化等级，随机重铸更高词条并有机会刷出史诗套装羁绊"
+              >
+                <RefreshCw size={14} />
+                深渊词条重铸洗练 (160G + 12💎)
+              </button>
             </div>
           ) : (
             <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-dim)', fontSize: 12.5 }}>
@@ -281,7 +368,24 @@ export const GearForgePanel: React.FC<GearForgePanelProps> = ({
                       {rm.label} {it.enhance > 0 ? `+${it.enhance}` : ''}
                     </span>
                   </div>
-                  <div style={{ fontSize: 13, fontWeight: 900, color: rm.color }}>{it.name}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13, fontWeight: 900, color: rm.color }}>{it.name}</span>
+                    {it.setId && (
+                      <span
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: 900,
+                          padding: '1px 5px',
+                          borderRadius: 4,
+                          background: 'rgba(0,0,0,0.62)',
+                          border: `1px solid ${GEAR_SETS[it.setId].color}`,
+                          color: GEAR_SETS[it.setId].color,
+                        }}
+                      >
+                        {GEAR_SETS[it.setId].badge}
+                      </span>
+                    )}
+                  </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                     {formatStatsLine(it).map((st) => (
                       <span key={st} style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,0,0,0.45)' }}>

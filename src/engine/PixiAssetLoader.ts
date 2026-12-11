@@ -15,6 +15,25 @@ export interface LoadedPixiBundle {
 
 let cachedBundle: LoadedPixiBundle | null = null;
 let loadingPromise: Promise<LoadedPixiBundle> | null = null;
+let currentProgress = 0;
+const progressListeners = new Set<(pct: number) => void>();
+
+export function isPixiBundleReady(): boolean {
+  return cachedBundle !== null;
+}
+
+export function subscribeBundleProgress(fn: (pct: number) => void): () => void {
+  progressListeners.add(fn);
+  fn(cachedBundle ? 1 : currentProgress);
+  return () => {
+    progressListeners.delete(fn);
+  };
+}
+
+function emitProgress(pct: number): void {
+  currentProgress = pct;
+  progressListeners.forEach((fn) => fn(pct));
+}
 
 function makeGlowTexture(): Texture {
   const c = document.createElement('canvas');
@@ -64,10 +83,14 @@ function sliceGrid(baseTex: Texture, cols: number, rows: number, cellW: number, 
 }
 
 export function loadPixiBundle(): Promise<LoadedPixiBundle> {
-  if (cachedBundle) return Promise.resolve(cachedBundle);
+  if (cachedBundle) {
+    emitProgress(1);
+    return Promise.resolve(cachedBundle);
+  }
   if (loadingPromise) return loadingPromise;
 
   loadingPromise = (async () => {
+    emitProgress(0.06);
     const urls = new Set<string>();
     Object.values(ASSETS_MANIFEST.heroes.sheets).forEach((u) => urls.add(u));
     Object.values(ASSETS_MANIFEST.enemies).forEach((e) => urls.add(e.url));
@@ -76,7 +99,9 @@ export function loadPixiBundle(): Promise<LoadedPixiBundle> {
     Object.values(ASSETS_MANIFEST.ultVfx).forEach((u) => urls.add(u));
     Object.values(ASSETS_MANIFEST.props).forEach((u) => urls.add(u));
 
-    const loaded = (await Assets.load(Array.from(urls))) as Record<string, Texture>;
+    const loaded = (await Assets.load(Array.from(urls), (progress) => {
+      emitProgress(0.08 + progress * 0.86);
+    })) as Record<string, Texture>;
 
     const { cols, rows, cellW, cellH } = ASSETS_MANIFEST.heroes;
     const heroFrames = {} as Record<HeroId, Texture[]>;
@@ -122,6 +147,7 @@ export function loadPixiBundle(): Promise<LoadedPixiBundle> {
       glowTex: makeGlowTexture(),
       beamTex: makeEpicBeamTexture(),
     };
+    emitProgress(1);
     return cachedBundle;
   })();
 

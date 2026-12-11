@@ -2,10 +2,12 @@ import React, { useRef, useState } from 'react';
 import { ASSETS_MANIFEST } from '../data/assetsManifest';
 import { HERO_KITS, HeroId } from '../data/gameData';
 import { HudSnapshot } from '../engine/DungeonEngine';
+import { TouchSettings } from '../state/useGameStore';
 
 interface MobileTouchControlsProps {
   heroId: HeroId;
   hud: HudSnapshot;
+  touchSettings: TouchSettings;
   onMove: (mx: number, mz: number) => void;
   onAttackHold: (holding: boolean) => void;
   onJump: () => void;
@@ -18,6 +20,7 @@ interface MobileTouchControlsProps {
 export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   heroId,
   hud,
+  touchSettings,
   onMove,
   onAttackHold,
   onJump,
@@ -82,10 +85,16 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     },
   });
 
+  const sc = touchSettings.scale;
+  const op = touchSettings.opacity;
+
   return (
     <div className="touch-controls-layer" aria-label="Mobile Touch Controls">
       {/* Bottom-Left: Multi-Touch Analog Virtual Joystick */}
-      <div className="touch-left-zone">
+      <div
+        className="touch-left-zone"
+        style={{ transform: `scale(${sc})`, transformOrigin: 'bottom left', opacity: op }}
+      >
         {/* Compact Quick Potions right above joystick */}
         <div className="touch-pot-row">
           <button className="touch-mini-btn" {...bindTap(() => onPotion('hp'))} aria-label="生命药水">
@@ -120,7 +129,10 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       </div>
 
       {/* Bottom-Right: Authentic DNF Mobile Arc Skill & Combat Pad */}
-      <div className="touch-right-zone">
+      <div
+        className="touch-right-zone"
+        style={{ transform: `scale(${sc})`, transformOrigin: 'bottom right', opacity: op }}
+      >
         {/* Row 1: 4 Painted Hero Skills (Q / E / R / F Awakening) */}
         <div className="touch-skill-arc">
           {kit.skills.map((sk) => {

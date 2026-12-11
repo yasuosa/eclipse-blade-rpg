@@ -17,7 +17,8 @@ import {
 } from '../data/gameData';
 import { ComputedHeroStats } from '../state/useGameStore';
 import { LoadedPixiBundle, loadPixiBundle } from './PixiAssetLoader';
-import { playSfx } from './sfx';
+import { EclipseShaderFilter } from './EclipseShaderFilter';
+import { playSfx, vibrate } from './sfx';
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -80,6 +81,11 @@ export interface HudSnapshot {
     rooms: MinimapRoom[];
   };
   relics: RunRelic[];
+  witchTime: number;
+  bossPhase2: boolean;
+  shadowBuffT: number;
+  asuraBerserk: boolean;
+  gamepadConnected: boolean;
 }
 
 export interface DungeonEndSummary {
@@ -97,6 +103,8 @@ export interface DungeonEndSummary {
   potHpLeft: number;
   potMpLeft: number;
   noHit: boolean;
+  witchDodges: number;
+  enemyKillsByType: Record<string, number>;
 }
 
 export interface DungeonEngineCallbacks {
@@ -106,6 +114,7 @@ export interface DungeonEngineCallbacks {
   onGearDrop: (item: GearItem) => void;
   onShrineChoices: (choices: RunRelic[]) => void;
   onDungeonEnd: (summary: DungeonEndSummary) => void;
+  onBgmMode?: (mode: 'combat' | 'boss' | 'boss_p2') => void;
 }
 
 export interface DungeonStartConfig {
@@ -116,11 +125,16 @@ export interface DungeonStartConfig {
   potHp: number;
   potMp: number;
   audioEnabled: boolean;
+  hapticsEnabled: boolean;
 }
+
+type EnemyType = 'stalker' | 'heavy' | 'reaper' | 'wraith' | 'boss' | 'boss_blade' | 'boss_archon';
+
+const isBossType = (t: EnemyType): boolean => t === 'boss' || t === 'boss_blade' || t === 'boss_archon';
 
 interface EnemyEntity {
   id: string;
-  type: 'stalker' | 'heavy' | 'reaper' | 'wraith' | 'boss';
+  type: EnemyType;
   name: string;
   tier: string;
   x: number;
@@ -153,6 +167,8 @@ interface EnemyEntity {
   homeX: number;
   laserActive: number;
   laserZ: number;
+  laserZ2?: number;
+  dashLeft?: number;
   // Pixi nodes
   root: Container;
   spr: Sprite;
@@ -259,6 +275,13 @@ interface GhostTrail {
   life: number;
 }
 
+interface DissolveGhost {
+  spr: Sprite;
+  life: number;
+  maxLife: number;
+  vy: number;
+}
+
 interface FloatPopup {
   txt: Text;
   vx: number;
@@ -292,6 +315,27 @@ export class DungeonEngine {
   private touchMoveX = 0;
   private touchMoveZ = 0;
   private touchHoldAttack = false;
+
+  // WebGL2 GLSL Post-Process Filter & Combat Feel State
+  private shaderFilter: EclipseShaderFilter | null = null;
+  private fxShock = 0;
+  private fxChroma = 0;
+  private fxCenterX = 0.5;
+  private fxCenterY = 0.5;
+  private witchT = 0;
+  private witchCritT = 0;
+  private witchCd = 0;
+  private witchDodges = 0;
+  private shadowHasteT = 0;
+  private asuraShieldAcc = 0;
+  private enemyKillsByType: Record<string, number> = {};
+  private dissolves: DissolveGhost[] = [];
+  private gpPrevBtns: boolean[] = [];
+  private gpMoveX = 0;
+  private gpMoveZ = 0;
+  private gamepadConnected = false;
+  private lastWorldScale = 1;
+  private lastWorldOffY = 0;
 
   // Scene layers
   private bgLayer = new Container();
@@ -471,6 +515,11 @@ export class DungeonEngine {
       this.floatLayer
     );
     app.stage.addChild(this.bgLayer, this.worldLayer, this.overlayGfx);
+    try {
+      this.shaderFilter = new EclipseShaderFilter();
+    } catch {
+      this.shaderFilter = null;
+    }
 
     // Background parallax pair
     this.bgSprA = new Sprite(this.bundle.stageBgs['1']);
@@ -551,6 +600,24 @@ export class DungeonEngine {
 
   public setAudio(on: boolean): void {
     this.cfg.audioEnabled = on;
+  }
+
+  public setHaptics(on: boolean): void {
+    this.cfg.hapticsEnabled = on;
+  }
+
+  private triggerShaderPulse(shock: number, chroma: number, worldX?: number, worldY?: number): void {
+    this.fxShock = Math.max(this.fxShock, shock);
+    this.fxChroma = Math.max(this.fxChroma, chroma);
+    if (this.app && worldX !== undefined && worldY !== undefined) {
+      const sx = (worldX - this.camX) * this.lastWorldScale;
+      const sy = this.lastWorldOffY + worldY * this.lastWorldScale;
+      this.fxCenterX = clamp(sx / Math.max(1, this.app.screen.width), 0.08, 0.92);
+      this.fxCenterY = clamp(sy / Math.max(1, this.app.screen.height), 0.08, 0.92);
+    } else {
+      this.fxCenterX = 0.5;
+      this.fxCenterY = 0.5;
+    }
   }
 
   public setTouchMove(mx: number, mz: number): void {
@@ -722,7 +789,14 @@ export class DungeonEngine {
     } else if (spec.kind === 'boss') {
       crates.push(this.createCrate(260, 425, 'supply'));
       crates.push(this.createCrate(1260, 560, 'supply'));
-      enemies.push(this.createEnemy('boss', 1060, Z_MID, scaleHp, scaleDmg, true));
+      let bossKind: EnemyType = 'boss';
+      if (this.dungeonSpec.id === 'catacombs') bossKind = 'boss_blade';
+      else if (this.dungeonSpec.id === 'cathedral') bossKind = 'boss_archon';
+      else if (this.dungeonSpec.id === 'endless') {
+        const cycle = Math.floor((waveNum - 1) / 3) % 3;
+        bossKind = cycle === 0 ? 'boss' : cycle === 1 ? 'boss_blade' : 'boss_archon';
+      }
+      enemies.push(this.createEnemy(bossKind, 1060, Z_MID, scaleHp, scaleDmg, true));
     } else {
       crates.push(this.createCrate(420, 405, 'supply'));
       const count = 4 + ((spec.gx + spec.gy) % 2);
@@ -820,20 +894,35 @@ export class DungeonEngine {
     isElite: boolean
   ): EnemyEntity {
     const b = this.bundle!;
-    const spec = b.enemyFrames[type] || b.enemyFrames.stalker;
+    const frameKey = type === 'boss_blade' ? 'reaper' : type === 'boss_archon' ? 'boss' : type;
+    const spec = b.enemyFrames[frameKey] || b.enemyFrames.stalker;
     const root = new Container();
     const statusGfx = new Graphics();
     const spr = new Sprite(spec.frames[0]);
     const flashSpr = new Sprite(spec.frames[0]);
-    const isBoss = type === 'boss';
-    const isFloat = type === 'wraith' || type === 'reaper';
+    const isBoss = isBossType(type);
+    const isFloatingBoss = type === 'boss' || type === 'boss_archon';
+    const isFloat = type === 'wraith' || type === 'reaper' || type === 'boss_blade';
 
-    spr.anchor.set(0.52, isBoss ? 0.54 : isFloat ? 0.78 : 1);
+    spr.anchor.set(0.52, isFloatingBoss ? 0.54 : isFloat ? 0.78 : 1);
     flashSpr.anchor.copyFrom(spr.anchor);
     flashSpr.blendMode = 'add';
     flashSpr.alpha = 0;
 
-    const drawH = isBoss ? 268 : type === 'heavy' ? 138 : type === 'reaper' ? 128 : type === 'wraith' ? 114 : 104;
+    const drawH =
+      type === 'boss_archon'
+        ? 288
+        : type === 'boss'
+        ? 268
+        : type === 'boss_blade'
+        ? 216
+        : type === 'heavy'
+        ? 138
+        : type === 'reaper'
+        ? 128
+        : type === 'wraith'
+        ? 114
+        : 104;
     const baseSc = drawH / Math.max(1, spec.cellH);
     spr.scale.set(baseSc);
     flashSpr.scale.set(baseSc);
@@ -853,34 +942,76 @@ export class DungeonEngine {
 
     root.addChild(statusGfx, spr, flashSpr, hpBarGfx, warnTxt);
 
-    const baseHp = isBoss ? 920 : type === 'heavy' ? (isElite ? 260 : 165) : type === 'reaper' ? (isElite ? 190 : 120) : type === 'wraith' ? 84 : 96;
+    const baseHp =
+      type === 'boss_archon'
+        ? 1180
+        : type === 'boss_blade'
+        ? 1020
+        : type === 'boss'
+        ? 920
+        : type === 'heavy'
+        ? isElite
+          ? 260
+          : 165
+        : type === 'reaper'
+        ? isElite
+          ? 190
+          : 120
+        : type === 'wraith'
+        ? 84
+        : 96;
     const hp = Math.round(baseHp * scaleHp);
-    const dmg = Math.round((isBoss ? 22 : type === 'heavy' ? 20 : type === 'reaper' ? 17 : type === 'wraith' ? 14 : 13) * scaleDmg);
+    const dmg = Math.round(
+      (type === 'boss_archon'
+        ? 25
+        : type === 'boss_blade'
+        ? 23
+        : type === 'boss'
+        ? 22
+        : type === 'heavy'
+        ? 20
+        : type === 'reaper'
+        ? 17
+        : type === 'wraith'
+        ? 14
+        : 13) * scaleDmg
+    );
+
+    const enemyName =
+      type === 'boss'
+        ? '深渊绯红之瞳 // THE CRIMSON ARCHON'
+        : type === 'boss_blade'
+        ? '幽冥千刃剑魔 // PHANTOM BLADE SOVEREIGN'
+        : type === 'boss_archon'
+        ? '血月圣堂大主教 // BLOODMOON PONTIFF'
+        : type === 'heavy'
+        ? isElite
+          ? '狂暴蚀界重甲领骑'
+          : '蚀界重甲骑士'
+        : type === 'reaper'
+        ? isElite
+          ? '猩红死神收割者'
+          : '深渊镰刀收割者'
+        : type === 'wraith'
+        ? '幽冥能面怨灵'
+        : '赛博潜行刺客';
 
     return {
       id: `${type}_${Math.random().toString(36).slice(2, 7)}`,
       type,
-      name: isBoss
-        ? '深渊绯红之瞳 // THE CRIMSON ARCHON'
-        : type === 'heavy'
-        ? isElite ? '狂暴蚀界重甲领骑' : '蚀界重甲骑士'
-        : type === 'reaper'
-        ? isElite ? '猩红死神收割者' : '深渊镰刀收割者'
-        : type === 'wraith'
-        ? '幽冥能面怨灵'
-        : '赛博潜行刺客',
+      name: enemyName,
       tier: isBoss ? '领主 BOSS' : isElite ? '精英 ELITE' : type === 'heavy' ? '重装' : type === 'reaper' ? '死神' : type === 'wraith' ? '术士' : '暗杀',
       x, z,
-      alt: isBoss ? 95 : type === 'wraith' ? 46 : type === 'reaper' ? 24 : 0,
-      baseAlt: isBoss ? 95 : type === 'wraith' ? 46 : type === 'reaper' ? 24 : 0,
+      alt: isFloatingBoss ? 95 : type === 'boss_blade' ? 32 : type === 'wraith' ? 46 : type === 'reaper' ? 24 : 0,
+      baseAlt: isFloatingBoss ? 95 : type === 'boss_blade' ? 32 : type === 'wraith' ? 46 : type === 'reaper' ? 24 : 0,
       vx: 0, vz: 0, vAlt: 0,
-      w: isBoss ? 124 : type === 'heavy' ? 64 : type === 'reaper' ? 58 : 48,
-      h: isBoss ? 172 : type === 'heavy' ? 114 : type === 'reaper' ? 105 : 90,
+      w: isFloatingBoss ? 128 : type === 'boss_blade' ? 88 : type === 'heavy' ? 64 : type === 'reaper' ? 58 : 48,
+      h: isFloatingBoss ? 176 : type === 'boss_blade' ? 154 : type === 'heavy' ? 114 : type === 'reaper' ? 105 : 90,
       facing: -1,
       hp, maxHp: hp, ghostHp: hp,
-      hpBars: isBoss ? 12 : isElite ? 4 : type === 'heavy' || type === 'reaper' ? 2 : 1,
-      stagger: isBoss ? 130 : isElite ? 70 : type === 'heavy' ? 45 : 30,
-      maxStagger: isBoss ? 130 : isElite ? 70 : type === 'heavy' ? 45 : 30,
+      hpBars: type === 'boss_archon' ? 16 : type === 'boss_blade' ? 14 : isBoss ? 12 : isElite ? 4 : type === 'heavy' || type === 'reaper' ? 2 : 1,
+      stagger: type === 'boss_archon' ? 160 : type === 'boss_blade' ? 140 : isBoss ? 130 : isElite ? 70 : type === 'heavy' ? 45 : 30,
+      maxStagger: type === 'boss_archon' ? 160 : type === 'boss_blade' ? 140 : isBoss ? 130 : isElite ? 70 : type === 'heavy' ? 45 : 30,
       superArmor: isBoss,
       brokenT: 0,
       dmg,
@@ -1001,15 +1132,20 @@ export class DungeonEngine {
     this.camX = clamp(this.p.x - 500, 0, Math.max(0, rm.width - 1000));
 
     if (rm.kind === 'boss') {
-      const b = rm.enemies.find((e) => e.type === 'boss' && e.hp > 0);
+      const b = rm.enemies.find((e) => isBossType(e.type) && e.hp > 0);
       if (b) { this.lastTarget = b; this.targetHideT = 999; }
-      this.cbs.onBanner('👹 WARNING · 深渊领主《深渊绯红之瞳》降临！');
-    } else if (rm.kind === 'treasure' && !rm.cleared) {
-      this.cbs.onBanner('✨ 秘宝宝箱房 · 击溃守卫斩开史诗宝箱！');
-    } else if (rm.kind === 'shrine') {
-      this.cbs.onBanner('⛩️ 暗黑祭坛 · 斩击祭坛获取史诗蚀界赐福！');
-    } else if (rm.kind === 'elite' && !rm.cleared) {
-      this.cbs.onBanner('💀 精英守卫房 · 注意敌方金色霸体与地面红圈预警！');
+      this.cbs.onBgmMode?.(b?.phase2 ? 'boss_p2' : 'boss');
+      const shortName = b ? b.name.split(' // ')[0] : '深渊领主';
+      this.cbs.onBanner(`👹 WARNING · 深渊领主《${shortName}》降临！`);
+    } else {
+      this.cbs.onBgmMode?.('combat');
+      if (rm.kind === 'treasure' && !rm.cleared) {
+        this.cbs.onBanner('✨ 秘宝宝箱房 · 击溃守卫斩开史诗宝箱！');
+      } else if (rm.kind === 'shrine') {
+        this.cbs.onBanner('⛩️ 暗黑祭坛 · 斩击祭坛获取史诗蚀界赐福！');
+      } else if (rm.kind === 'elite' && !rm.cleared) {
+        this.cbs.onBanner('💀 精英守卫房 · 注意敌方金色霸体与地面红圈预警！');
+      }
     }
     this.pushHud(true);
   }
@@ -1156,6 +1292,10 @@ export class DungeonEngine {
       dx = this.touchMoveX;
       dz = this.touchMoveZ;
     }
+    if (dx === 0 && dz === 0 && (Math.abs(this.gpMoveX) > 0.18 || Math.abs(this.gpMoveZ) > 0.18)) {
+      dx = this.gpMoveX;
+      dz = this.gpMoveZ;
+    }
     if (dx === 0 && dz === 0) dx = p.facing;
     else {
       const len = Math.hypot(dx, dz) || 1;
@@ -1164,13 +1304,71 @@ export class DungeonEngine {
     }
     p.dashT = 0.17;
     p.dashCd = 0.56 * this.mods.dashCdMul;
-    p.invulnT = Math.max(p.invulnT, 0.26);
+    p.invulnT = Math.max(p.invulnT, 0.28);
     p.vx = dx * 960;
     p.vz = dz * 620;
     p.animSqX = 1.24;
     p.animSqY = 0.82;
-    playSfx('dash', this.cfg.audioEnabled);
-    this.spawnSparks(p.x, p.z - p.alt - 42, this.kit.hex, 8);
+
+    // Perfect Dodge / Witch Time Detection (极限闪避 · 魔女时间!)
+    let perfectDodge = false;
+    if (this.witchCd <= 0 && this.room) {
+      for (const pr of this.projectiles) {
+        if (!pr.friendly && Math.abs(pr.x - p.x) < 118 && Math.abs(pr.z - p.z) < 58) {
+          perfectDodge = true;
+          break;
+        }
+      }
+      if (!perfectDodge) {
+        for (const w of this.warnings) {
+          if (w.t / Math.max(0.01, w.dur) >= 0.52 && Math.abs(p.x - w.x) < w.r * 1.15 && Math.abs(p.z - w.z) < w.zR * 1.15) {
+            perfectDodge = true;
+            break;
+          }
+        }
+      }
+      if (!perfectDodge) {
+        for (const e of this.room.enemies) {
+          if (e.hp <= 0) continue;
+          if ((e.state === 'laserCharge' && e.timer < 0.36) || e.laserActive > 0) {
+            if (Math.abs(p.z - e.laserZ) < 62 || (e.laserZ2 !== undefined && Math.abs(p.z - e.laserZ2) < 62)) {
+              perfectDodge = true;
+              break;
+            }
+          }
+          if (
+            (e.state === 'attack' || e.state === 'bladeDash' || (e.state === 'windup' && e.timer < 0.26)) &&
+            Math.abs(e.x - p.x) < 158 &&
+            Math.abs(e.z - p.z) < 68
+          ) {
+            perfectDodge = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (perfectDodge) {
+      this.witchT = 0.92;
+      this.witchCritT = 3.2;
+      this.witchCd = 3.2;
+      this.witchDodges++;
+      this.techScore += 85;
+      p.invulnT = Math.max(p.invulnT, 0.52);
+      p.energy = Math.min(100, p.energy + 25 * this.mods.energyMul);
+      p.mp = Math.min(p.maxMp, p.mp + 18);
+      this.triggerShaderPulse(0.84, 0.72, p.x, p.z - 48);
+      playSfx('witch', this.cfg.audioEnabled);
+      vibrate([16, 24, 18], this.cfg.hapticsEnabled);
+      this.spawnRing(p.x, p.z, 0xa855f7, 215);
+      this.spawnSparks(p.x, p.z - p.alt - 46, 0xc084fc, 16);
+      this.spawnFloat(p.x, p.z - p.alt - 96, '⏱️ 极限闪避 · 魔女时间!', '#c084fc', true);
+    } else {
+      playSfx('dash', this.cfg.audioEnabled);
+      vibrate(8, this.cfg.hapticsEnabled);
+      const forgeCol = this.getForgeTrailColor();
+      this.spawnSparks(p.x, p.z - p.alt - 42, forgeCol ?? this.kit.hex, forgeCol ? 12 : 8);
+    }
   }
 
   private tryLauncher(): void {
@@ -1188,7 +1386,7 @@ export class DungeonEngine {
     for (const e of this.room.enemies) {
       if (e.hp <= 0) continue;
       if (Math.abs(e.x - hitX) < p.range * 0.72 + e.w * 0.5 && Math.abs(e.z - p.z) < 58 && Math.abs(e.alt - p.alt) < 120) {
-        const launched = !e.superArmor && e.type !== 'boss';
+        const launched = !e.superArmor && !isBossType(e.type);
         this.hitEnemy(e, Math.round(p.atk * 1.3), false, p.facing * 120, launched ? 510 : 0, 14);
         if (launched) {
           this.techScore += 25;
@@ -1235,6 +1433,11 @@ export class DungeonEngine {
     if (isHeavy) {
       this.spawnVfx(p.x + p.facing * 56, p.z - p.alt - 48, this.cfg.heroId, false, p.facing, 0.95, 0.30);
     }
+    // Forged Weapon +10/+12/+15 Glowing Swing Particle Ribbons!
+    const forgeCol = this.getForgeTrailColor();
+    if (forgeCol !== null) {
+      this.spawnSparks(p.x + p.facing * 42, p.z - p.alt - 46, forgeCol, isHeavy ? 10 : 5);
+    }
 
     // 1. Deflect enemy projectiles
     for (const proj of this.projectiles) {
@@ -1257,11 +1460,15 @@ export class DungeonEngine {
     this.checkCrateHits(hitX, p.z, reach * 0.78, 56);
 
     const rankTier = this.getComboRank().tier;
+    const sets = this.cfg.stats.sets;
+    const asuraBerserk = sets.asura >= 4 && p.hp < p.maxHp * 0.55;
+    const atkMult = asuraBerserk ? 1.35 : 1.0;
+
     for (const e of this.room.enemies) {
       if (e.hp <= 0) continue;
       if (Math.abs(e.x - hitX) < reach * 0.68 + e.w * 0.5 && Math.abs(e.z - p.z) < 56 && Math.abs(e.alt - p.alt) < 125) {
-        const isCrit = isHeavy || Math.random() < this.mods.critChance + rankTier * 0.03;
-        const dmg = Math.round(p.atk * (isHeavy ? 1.55 : 1.0) * (isCrit && !isHeavy ? 1.48 : 1.0));
+        const isCrit = isHeavy || this.witchCritT > 0 || Math.random() < this.mods.critChance + rankTier * 0.03;
+        const dmg = Math.round(p.atk * atkMult * (isHeavy ? 1.55 : 1.0) * (isCrit && !isHeavy ? 1.48 : 1.0));
         const juggleLift = e.alt > 10 ? 270 : isHeavy ? 140 : 0;
         this.hitEnemy(e, dmg, isCrit, p.facing * (isHeavy ? 290 : 140), juggleLift, isHeavy ? 14 : 6);
         p.mp = Math.min(p.maxMp, p.mp + 4);
@@ -1269,6 +1476,38 @@ export class DungeonEngine {
         if (this.mods.lifesteal > 0) p.hp = Math.min(p.maxHp, p.hp + this.mods.lifesteal);
         if (this.cfg.heroId === 'frost') e.frozenT = Math.max(e.frozenT, 1.2);
         if (this.cfg.heroId === 'jade') e.burnT = 3.5;
+
+        // Epic Set Synergy: 【天御雷霆套】 2pc/4pc Sky Lightning Strike!
+        if (sets.thunder >= 2 && e.hp > 0) {
+          const procChance = sets.thunder >= 4 ? 0.65 : 0.36;
+          if (Math.random() < procChance) {
+            const boltDmg = Math.round(p.atk * (sets.thunder >= 4 ? 1.05 : 0.78));
+            this.bolts.push({ x1: e.x + (Math.random() - 0.5) * 36, y1: e.z - 280, x2: e.x, y2: e.z - e.alt - 34, color: 0x38bdf8, life: 0.30 });
+            playSfx('thunder', this.cfg.audioEnabled);
+            this.spawnRing(e.x, e.z, 0x38bdf8, 86);
+            this.spawnFloat(e.x, e.z - e.alt - 98, '⚡ 天御落雷!', '#38bdf8', false);
+            this.hitEnemy(e, boltDmg, true, 0, 120, 10, false);
+            if (sets.thunder >= 4) {
+              const chain = this.room.enemies.find((o) => o !== e && o.hp > 0 && Math.hypot(o.x - e.x, o.z - e.z) < 230);
+              if (chain) {
+                this.bolts.push({ x1: e.x, y1: e.z - 42, x2: chain.x, y2: chain.z - 42, color: 0x00e5ff, life: 0.28 });
+                this.hitEnemy(chain, Math.round(boltDmg * 0.8), true, 0, 80, 8, false);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Epic Set Synergy: 【血月修罗套 4件】 Low-HP Heavy Attack Blood Nova!
+    if (isHeavy && asuraBerserk) {
+      this.spawnRing(hitX, p.z, 0xff2442, 168);
+      this.spawnSparks(hitX, p.z - 40, 0xff2442, 14);
+      this.spawnFloat(hitX, p.z - 92, '🩸 修罗血爆!', '#ff2e4c', true);
+      for (const e of this.room.enemies) {
+        if (e.hp > 0 && Math.abs(e.x - hitX) < 168 && Math.abs(e.z - p.z) < 88) {
+          this.hitEnemy(e, Math.round(p.atk * 1.25), true, p.facing * 200, 160, 14, false);
+        }
       }
     }
   }
@@ -1281,7 +1520,17 @@ export class DungeonEngine {
 
   private getSkillPowerMul(slotIdx: 0 | 1 | 2 | 3): number {
     const spLv = this.cfg.stats.skillLevels[slotIdx] || 1;
-    return this.mods.skillDmgMul * (1 + (spLv - 1) * 0.18);
+    const shadowMul = this.shadowHasteT > 0 ? 1.24 : 1.0;
+    const asuraMul = this.cfg.stats.sets.asura >= 4 && this.p.hp < this.p.maxHp * 0.55 ? 1.25 : 1.0;
+    return this.mods.skillDmgMul * shadowMul * asuraMul * (1 + (spLv - 1) * 0.18);
+  }
+
+  private getForgeTrailColor(): number | null {
+    const enh = this.cfg.stats.weaponEnhance;
+    if (enh >= 15) return 0xffd43b;
+    if (enh >= 12) return 0xd946ef;
+    if (enh >= 10) return 0x00e5ff;
+    return null;
   }
 
   private trySkill(slotIdx: 0 | 1 | 2 | 3): void {
@@ -1307,6 +1556,11 @@ export class DungeonEngine {
     }
 
     const pow = this.getSkillPowerMul(slotIdx);
+    // Epic Set Synergy: 【大幽魂暗影套 4件】 Casting Q/E/R activates Shadow Haste Aura!
+    if (!sk.isUlt && this.cfg.stats.sets.shadow >= 4) {
+      this.shadowHasteT = 2.6;
+      this.spawnFloat(p.x, p.z - p.alt - 114, '🌑 幽魂极速 (+24%技伤)', '#c084fc', false);
+    }
     p.atkDur = sk.isUlt ? 0.52 : slotIdx === 2 ? 0.38 : 0.34;
     p.atkT = p.atkDur;
     p.combo = 2;
@@ -1314,6 +1568,15 @@ export class DungeonEngine {
     p.invulnT = Math.max(p.invulnT, sk.isUlt ? 1.0 : 0.28);
     p.animSqX = 1.16; p.animSqY = 0.88; p.animTilt = 0.10;
     this.shake = Math.max(this.shake, sk.isUlt ? 22 : slotIdx === 2 ? 16 : 12);
+    if (sk.isUlt) {
+      this.triggerShaderPulse(1.0, 0.92, p.x, p.z - 52);
+      vibrate([25, 35, 45], this.cfg.hapticsEnabled);
+    } else if (slotIdx === 2) {
+      this.triggerShaderPulse(0.68, 0.52, p.x + p.facing * 120, p.z - 46);
+      vibrate(18, this.cfg.hapticsEnabled);
+    } else {
+      vibrate(10, this.cfg.hapticsEnabled);
+    }
     playSfx(sk.isUlt ? 'ult' : 'crit', this.cfg.audioEnabled);
     this.spawnFloat(p.x, p.z - p.alt - 92, `${sk.isUlt ? '👑 ' : '⚡ '}${sk.name}!`, this.kit.accent, false);
 
@@ -1367,8 +1630,8 @@ export class DungeonEngine {
         for (const e of this.room.enemies) {
           if (e.hp > 0 && Math.abs(e.x - (p.x + p.facing * 180)) < 240 && Math.abs(e.z - p.z) < 125) {
             this.bolts.push({ x1: p.x + p.facing * 22, y1: p.z - 42, x2: e.x, y2: e.z - 42, life: 0.34, color: 0xff2442 });
-            if (e.type !== 'boss') { e.x = lerp(e.x, pullX, 0.78); e.z = lerp(e.z, p.z, 0.72); }
-            this.hitEnemy(e, Math.round(p.atk * 1.95 * pow), true, 0, e.type === 'boss' ? 0 : 420, 22);
+            if (!isBossType(e.type)) { e.x = lerp(e.x, pullX, 0.78); e.z = lerp(e.z, p.z, 0.72); }
+            this.hitEnemy(e, Math.round(p.atk * 1.95 * pow), true, 0, isBossType(e.type) ? 0 : 420, 22);
             p.energy = Math.min(100, p.energy + 10 * this.mods.energyMul);
           }
         }
@@ -1629,19 +1892,21 @@ export class DungeonEngine {
 
     if (e.brokenT <= 0 && e.maxStagger > 0) {
       e.stagger = Math.max(0, e.stagger - staggerDmg * this.mods.staggerMul);
-      if (e.stagger <= 0 && (e.type === 'boss' || e.hpBars >= 2)) {
+      if (e.stagger <= 0 && (isBossType(e.type) || e.hpBars >= 2)) {
         e.brokenT = 3.2;
         e.superArmor = false;
-        e.state = e.type === 'boss' ? 'hover' : 'patrol';
+        e.state = isBossType(e.type) ? 'hover' : 'patrol';
         e.laserActive = 0;
         this.hitStop = 0.06; this.shake = 18; this.techScore += 120;
+        this.triggerShaderPulse(0.95, 0.85, e.x, e.z - e.alt - 48);
         playSfx('break', this.cfg.audioEnabled);
-        this.spawnRing(e.x, e.z, 0xfde047, 130);
+        vibrate([22, 30, 32], this.cfg.hapticsEnabled);
+        this.spawnRing(e.x, e.z, 0xfde047, 150);
         this.spawnFloat(e.x, e.z - e.alt - 112, '💥 破防 BREAK! (1.45×)', '#fde047', true);
       }
     }
 
-    if (!e.superArmor && e.type !== 'boss') {
+    if (!e.superArmor && !isBossType(e.type)) {
       e.vx = knockVx;
       if (launchVAlt > 0) e.vAlt = Math.max(e.vAlt, launchVAlt);
     }
@@ -1650,6 +1915,8 @@ export class DungeonEngine {
     if (isCrit && allowHitStop && this.hitStopCd <= 0) {
       this.hitStop = 0.025;
       this.hitStopCd = 0.28;
+      this.triggerShaderPulse(0, 0.34, e.x, e.z - e.alt - 45);
+      vibrate(10, this.cfg.hapticsEnabled);
     }
     playSfx(isCrit ? 'crit' : 'hit', this.cfg.audioEnabled);
 
@@ -1661,12 +1928,16 @@ export class DungeonEngine {
     }
     this.spawnSparks(e.x, sy, isCrit ? 0xffe066 : this.kit.hex, isCrit ? 9 : 5);
 
-    if (e.type === 'boss' && !e.phase2 && e.hp <= e.maxHp * 0.5 && e.hp > 0) {
+    if (isBossType(e.type) && !e.phase2 && e.hp <= e.maxHp * 0.5 && e.hp > 0) {
       e.phase2 = true;
       e.superArmor = true;
       this.zapFlash = 0.58;
       this.shake = 22;
-      this.cbs.onBanner('☠️ PHASE II · 深渊绯红之瞳进入狂暴状态！');
+      this.triggerShaderPulse(1.0, 0.9, e.x, e.z - e.alt - 40);
+      this.cbs.onBgmMode?.('boss_p2');
+      vibrate([30, 40, 50], this.cfg.hapticsEnabled);
+      const shortName = e.name.split(' // ')[0];
+      this.cbs.onBanner(`☠️ PHASE II · ${shortName}进入狂暴状态！`);
       this.spawnFloat(e.x, e.z - e.alt - 115, '☠️ 深渊狂暴!', '#ff2e4c', true);
     }
 
@@ -1676,28 +1947,47 @@ export class DungeonEngine {
   }
 
   private onEnemyKilled(e: EnemyEntity): void {
+    const bossFlag = isBossType(e.type);
     this.entityLayer.removeChild(e.root);
     this.kills++;
+    this.enemyKillsByType[e.type] = (this.enemyKillsByType[e.type] || 0) + 1;
+
+    // Enemy Death Shatter-Dissolve Ghost!
+    const dSpr = new Sprite(e.spr.texture);
+    dSpr.anchor.copyFrom(e.spr.anchor);
+    dSpr.scale.copyFrom(e.spr.scale);
+    dSpr.position.set(e.x, e.z - e.alt + (bossFlag ? 0 : 4));
+    dSpr.zIndex = e.z;
+    dSpr.tint = bossFlag ? 0xffd43b : 0xff2e4c;
+    dSpr.blendMode = 'add';
+    dSpr.alpha = 0.88;
+    this.entityLayer.addChild(dSpr);
+    this.dissolves.push({ spr: dSpr, life: bossFlag ? 0.85 : 0.48, maxLife: bossFlag ? 0.85 : 0.48, vy: bossFlag ? -48 : -64 });
+
     const sy = e.z - e.alt - e.h * 0.5;
-    this.zapFlash = Math.max(this.zapFlash, e.type === 'boss' ? 0.65 : 0.20);
-    this.spawnSparks(e.x, sy, 0xff2e4c, e.type === 'boss' ? 24 : 12);
+    this.zapFlash = Math.max(this.zapFlash, bossFlag ? 0.65 : 0.20);
+    if (bossFlag) {
+      this.triggerShaderPulse(1.0, 0.95, e.x, sy);
+      vibrate([30, 40, 60], this.cfg.hapticsEnabled);
+    }
+    this.spawnSparks(e.x, sy, bossFlag ? 0xffd43b : 0xff2e4c, bossFlag ? 28 : 16);
     if (this.mods.killHeal > 0) this.p.hp = Math.min(this.p.maxHp, this.p.hp + this.mods.killHeal);
     this.p.energy = Math.min(100, this.p.energy + 14 * this.mods.energyMul);
 
-    const expGain = Math.round((e.type === 'boss' ? 140 : e.hpBars >= 2 ? 48 : 24) * this.diffSpec.rewardMul);
+    const expGain = Math.round((bossFlag ? 160 : e.hpBars >= 2 ? 48 : 24) * this.diffSpec.rewardMul);
     this.expEarned += expGain;
     this.gainInRunExp(expGain);
 
-    this.spawnLoot(e.x, e.z, 'gold', Math.round((e.type === 'boss' ? 220 : e.hpBars >= 2 ? 55 : 22) * this.diffSpec.rewardMul));
+    this.spawnLoot(e.x, e.z, 'gold', Math.round((bossFlag ? 240 : e.hpBars >= 2 ? 55 : 22) * this.diffSpec.rewardMul));
     if (e.hpBars >= 2 || Math.random() < 0.35) {
-      this.spawnLoot(e.x - 20, e.z + 8, 'shard', e.type === 'boss' ? 16 : e.hpBars >= 2 ? 6 : 2);
+      this.spawnLoot(e.x - 20, e.z + 8, 'shard', bossFlag ? 18 : e.hpBars >= 2 ? 6 : 2);
     }
     if (Math.random() < 0.28) {
       this.spawnLoot(e.x + 20, e.z, Math.random() < 0.55 ? 'hp_orb' : 'mp_orb', 24);
     }
 
     // REAL EQUIPMENT DROPS (Guaranteed high rarity from Boss, high chance from Elites!)
-    if (e.type === 'boss') {
+    if (bossFlag) {
       const g1 = rollEquipmentDrop({
         guaranteedMinRarity: this.diffSpec.id === 'king' ? 'epic' : 'legendary',
         epicRateBonus: this.diffSpec.epicRate,
@@ -1742,7 +2032,9 @@ export class DungeonEngine {
     }
     this.shake = 15;
     this.hitStop = 0.04;
+    this.triggerShaderPulse(0, 0.55, p.x, p.z - 45);
     playSfx('hurt', this.cfg.audioEnabled);
+    vibrate([22, 18, 22], this.cfg.hapticsEnabled);
 
     let rem = dmg;
     if (p.shield > 0) {
@@ -1803,6 +2095,8 @@ export class DungeonEngine {
       potHpLeft: this.p.potHp,
       potMpLeft: this.p.potMp,
       noHit: won && !this.tookDamage,
+      witchDodges: this.witchDodges,
+      enemyKillsByType: { ...this.enemyKillsByType },
     });
   }
 
@@ -1969,12 +2263,61 @@ export class DungeonEngine {
     });
   }
 
+  private pollGamepad(): void {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+    const pads = navigator.getGamepads();
+    let pad: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i]!.connected) {
+        pad = pads[i];
+        break;
+      }
+    }
+    this.gamepadConnected = Boolean(pad);
+    if (!pad) {
+      this.gpMoveX = 0;
+      this.gpMoveZ = 0;
+      return;
+    }
+
+    let ax = pad.axes[0] || 0;
+    let az = pad.axes[1] || 0;
+    if (Math.abs(ax) < 0.2) ax = 0;
+    if (Math.abs(az) < 0.2) az = 0;
+    // Also check D-pad (12=Up, 13=Down, 14=Left, 15=Right)
+    if (pad.buttons[14]?.pressed) ax = -1;
+    if (pad.buttons[15]?.pressed) ax = 1;
+    if (pad.buttons[12]?.pressed) az = -1;
+    if (pad.buttons[13]?.pressed) az = 1;
+    this.gpMoveX = clamp(ax, -1, 1);
+    this.gpMoveZ = clamp(az, -1, 1);
+
+    if (this.paused || this.ended) return;
+    const edge = (idx: number) => {
+      const pressed = Boolean(pad!.buttons[idx]?.pressed);
+      const was = Boolean(this.gpPrevBtns[idx]);
+      return pressed && !was;
+    };
+
+    if (edge(0)) this.tryJump();        // A / Cross
+    if (edge(2)) this.tryAttack();      // X / Square
+    if (edge(3)) this.tryLauncher();    // Y / Triangle
+    if (edge(1) || edge(5)) this.tryDash();     // B / Circle / RB
+    if (edge(4)) this.trySkill(0);      // LB -> Q
+    if (edge(6)) this.trySkill(1);      // LT -> E
+    if (edge(7)) this.trySkill(2);      // RT -> R
+    if (edge(8) || edge(11)) this.trySkill(3);  // Select / R3 -> F (Awakening)
+
+    this.gpPrevBtns = pad.buttons.map((b) => Boolean(b?.pressed));
+  }
+
   // =========================================================================
   // 60-144 FPS Main Simulation & WebGL2 Render Step
   // =========================================================================
   private stepAndRender(dtRaw: number): void {
     if (!this.app || !this.bundle || !this.room) return;
     this.timeSec += dtRaw;
+    this.pollGamepad();
 
     if (this.hitStopCd > 0) this.hitStopCd = Math.max(0, this.hitStopCd - dtRaw);
     let frozenStep = false;
@@ -1984,18 +2327,34 @@ export class DungeonEngine {
     }
 
     const dt = this.paused || frozenStep ? 0 : dtRaw;
-    const eDt = dt * (this.timeSlow > 0 ? 0.22 : 1.0);
+    const eDt = dt * (this.witchT > 0 ? 0.16 : this.timeSlow > 0 ? 0.22 : 1.0);
     const p = this.p;
     const rm = this.room;
     const L = ASSETS_MANIFEST.heroes.layout;
 
     if (!this.paused && !frozenStep) {
       if (this.timeSlow > 0) this.timeSlow = Math.max(0, this.timeSlow - dt);
+      if (this.witchT > 0) this.witchT = Math.max(0, this.witchT - dt);
+      if (this.witchCritT > 0) this.witchCritT = Math.max(0, this.witchCritT - dt);
+      if (this.witchCd > 0) this.witchCd = Math.max(0, this.witchCd - dt);
+      if (this.shadowHasteT > 0) this.shadowHasteT = Math.max(0, this.shadowHasteT - dt);
+      if (this.fxShock > 0) this.fxShock = Math.max(0, this.fxShock - dt * 1.9);
+      if (this.fxChroma > 0) this.fxChroma = Math.max(0, this.fxChroma - dt * 3.1);
       if (this.zapFlash > 0) this.zapFlash = Math.max(0, this.zapFlash - dt * 2.2);
       if (this.roomFadeT > 0) this.roomFadeT = Math.max(0, this.roomFadeT - dt * 1.4);
       if (this.levelUpT > 0) this.levelUpT = Math.max(0, this.levelUpT - dt);
       if (this.targetHideT > 0) this.targetHideT = Math.max(0, this.targetHideT - dt);
       this.shake *= Math.exp(-dt * 12);
+
+      // Asura 4-Piece Low-HP Shield Regen
+      if (this.cfg.stats.sets.asura >= 4 && p.hp < p.maxHp * 0.55) {
+        this.asuraShieldAcc += dt * 10;
+        if (this.asuraShieldAcc >= 1) {
+          const add = Math.floor(this.asuraShieldAcc);
+          this.asuraShieldAcc -= add;
+          p.shield = Math.min(Math.round(p.maxHp * 0.45), p.shield + add);
+        }
+      }
 
       // Cooldowns & MP Regen
       p.atkT = Math.max(0, p.atkT - dt);
@@ -2041,6 +2400,10 @@ export class DungeonEngine {
           mx = this.touchMoveX;
           mz = this.touchMoveZ;
         }
+        if (mx === 0 && mz === 0 && (Math.abs(this.gpMoveX) > 0.12 || Math.abs(this.gpMoveZ) > 0.12)) {
+          mx = this.gpMoveX;
+          mz = this.gpMoveZ;
+        }
         if (Math.abs(mx) > 0.08) {
           const newSign = mx > 0 ? 1 : -1;
           if (p.alt <= 2 && p.prevMoveSign !== 0 && newSign !== p.prevMoveSign && Math.abs(p.vx) > 220) {
@@ -2050,9 +2413,10 @@ export class DungeonEngine {
           p.prevMoveSign = newSign;
           p.facing = newSign;
         }
+        const curSpd = p.speed + (this.shadowHasteT > 0 ? 48 : 0);
         const accel = 1 - Math.exp(-dt * 20);
-        p.vx = Math.abs(mx) > 0.05 ? lerp(p.vx, mx * p.speed, accel) : p.vx * Math.exp(-dt * 16);
-        p.vz = Math.abs(mz) > 0.05 ? lerp(p.vz, mz * p.speed * 0.68, accel) : p.vz * Math.exp(-dt * 16);
+        p.vx = Math.abs(mx) > 0.05 ? lerp(p.vx, mx * curSpd, accel) : p.vx * Math.exp(-dt * 16);
+        p.vz = Math.abs(mz) > 0.05 ? lerp(p.vz, mz * curSpd * 0.68, accel) : p.vz * Math.exp(-dt * 16);
       }
 
       p.x = clamp(p.x + p.vx * dt, 62, rm.width - 62);
@@ -2101,6 +2465,10 @@ export class DungeonEngine {
         if (moveSpd > p.speed * 0.85 && p.runGhostT <= 0) {
           p.runGhostT = 0.095;
           this.spawnGhost(p.x, p.z, p.alt, p.facing, runFrame, 0.11);
+          const fCol = this.getForgeTrailColor();
+          if (fCol !== null && Math.random() < 0.65) {
+            this.spawnSparks(p.x - p.facing * 12, p.z - 42, fCol, 2);
+          }
         }
       } else {
         p.runPhase = 0;
@@ -2158,7 +2526,7 @@ export class DungeonEngine {
 
         for (const e of rm.enemies) {
           if (e.hp <= 0) continue;
-          if (Math.abs(e.x - z.x) < z.r && Math.abs(e.z - z.z) < z.zR && (z.kind === 'vortex' || z.kind === 'torii') && e.type !== 'boss') {
+          if (Math.abs(e.x - z.x) < z.r && Math.abs(e.z - z.z) < z.zR && (z.kind === 'vortex' || z.kind === 'torii') && !isBossType(e.type)) {
             e.x = lerp(e.x, z.x, 1 - Math.exp(-dt * 5.2));
             e.z = lerp(e.z, z.z, 1 - Math.exp(-dt * 5.2));
           }
@@ -2215,7 +2583,7 @@ export class DungeonEngine {
         e.ghostHp = lerp(e.ghostHp, Math.max(0, e.hp), 1 - Math.exp(-dt * 6));
         if (e.brokenT > 0) {
           e.brokenT -= dt;
-          if (e.brokenT <= 0) { e.stagger = e.maxStagger; if (e.type === 'boss') e.superArmor = true; }
+          if (e.brokenT <= 0) { e.stagger = e.maxStagger; if (isBossType(e.type)) e.superArmor = true; }
         }
         if (e.burnT > 0) {
           e.burnT -= dt;
@@ -2226,7 +2594,7 @@ export class DungeonEngine {
         }
 
         const stepDt = eDt * (e.frozenT > 0 ? 0.32 : 1.0);
-        if (e.type !== 'boss' && e.type !== 'wraith') {
+        if (!isBossType(e.type) && e.type !== 'wraith') {
           if (e.alt > e.baseAlt || e.vAlt !== 0) {
             e.alt += e.vAlt * stepDt;
             e.vAlt -= 1360 * stepDt;
@@ -2239,7 +2607,7 @@ export class DungeonEngine {
         e.vx *= Math.exp(-stepDt * 7.5);
         e.vz *= Math.exp(-stepDt * 7.5);
 
-        if (e.brokenT > 0 || (e.type !== 'boss' && e.type !== 'wraith' && e.alt > e.baseAlt + 14)) continue;
+        if (e.brokenT > 0 || (!isBossType(e.type) && e.type !== 'wraith' && e.alt > e.baseAlt + 14)) continue;
 
         const dx = p.x - e.x;
         const dz = p.z - e.z;
@@ -2310,43 +2678,120 @@ export class DungeonEngine {
           } else if (e.state === 'cast') {
             if (e.timer <= 0) { e.state = 'hover'; e.timer = 1.65; }
           } else if (e.timer <= 0 && distX < 620) { e.state = 'charge'; e.timer = 0.50; }
-        } else if (e.type === 'boss') {
+        } else if (e.type === 'boss_blade') {
+          // BOSS 2: 幽冥千刃剑魔 // PHANTOM BLADE SOVEREIGN (High-Speed Triple Phantom Dash + Crescent Fan + Cross Barrage)
+          e.phase += stepDt * 3.1;
+          e.alt = 28 + Math.sin(e.phase) * 12;
+          e.timer -= stepDt;
+          if (e.state === 'windup') {
+            if (e.timer <= 0) {
+              e.state = 'bladeDash';
+              e.timer = 0.34;
+              e.vx = e.facing * (e.phase2 ? 860 : 720);
+              playSfx('slash', this.cfg.audioEnabled);
+              this.spawnRing(e.x, e.z, 0xc084fc, 115);
+            }
+          } else if (e.state === 'bladeDash') {
+            if (distX < 105 && distZ < 58 && p.alt < 75) this.damagePlayer(e.dmg, e.facing);
+            if (e.timer <= 0) {
+              const rem = (e.dashLeft || 0) - 1;
+              e.dashLeft = rem;
+              if (rem > 0) {
+                e.state = 'windup';
+                e.timer = e.phase2 ? 0.30 : 0.40;
+                e.z = clamp(lerp(e.z, p.z, 0.8), Z_MIN + 24, Z_MAX - 20);
+              } else {
+                e.state = 'hover';
+                e.timer = e.phase2 ? 1.05 : 1.45;
+              }
+            }
+          } else {
+            const targetX = clamp(p.x + (p.x > rm.width * 0.5 ? -290 : 290), 210, rm.width - 210);
+            e.x = lerp(e.x, targetX, 1 - Math.exp(-stepDt * (e.phase2 ? 2.6 : 1.9)));
+            e.z = lerp(e.z, p.z, 1 - Math.exp(-stepDt * 2.2));
+            if (e.timer <= 0) {
+              e.atkCycle = (e.atkCycle + 1) % 3;
+              if (e.atkCycle === 0) {
+                // Triple Phantom Dash Combo
+                e.state = 'windup';
+                e.dashLeft = e.phase2 ? 3 : 2;
+                e.timer = e.phase2 ? 0.42 : 0.56;
+                this.spawnFloat(e.x, e.z - 120, '⚔️ 千刃瞬斩!', '#c084fc', false);
+              } else if (e.atkCycle === 1) {
+                // 5-7 Crescent Blade Fan
+                const cnt = e.phase2 ? 7 : 5;
+                for (let k = 0; k < cnt; k++) {
+                  const spread = (k - (cnt - 1) / 2) * 0.24;
+                  const baseA = Math.atan2(p.z - e.z, p.x - e.x) + spread;
+                  this.spawnProjectile({
+                    friendly: false, projKind: 'wraith', x: e.x, z: e.z, alt: 40,
+                    vx: Math.cos(baseA) * 410, vz: Math.sin(baseA) * 240, dmg: e.dmg - 3, color: 0xc084fc, r: 14, zTol: 42, life: 3.0,
+                  });
+                }
+                playSfx('slash', this.cfg.audioEnabled);
+                e.timer = e.phase2 ? 1.25 : 1.65;
+              } else {
+                // Phantom Blade Rain Line
+                const mCnt = e.phase2 ? 5 : 3;
+                for (let k = 0; k < mCnt; k++) {
+                  const mx = clamp(p.x + (k - Math.floor(mCnt / 2)) * 110, 120, rm.width - 120);
+                  this.warnings.push({ x: mx, z: clamp(p.z + (k % 2 === 0 ? -18 : 18), Z_MIN + 26, Z_MAX - 22), r: 86, zR: 48, t: 0, dur: 0.85 + k * 0.12, dmg: e.dmg });
+                }
+                e.timer = e.phase2 ? 1.45 : 1.85;
+              }
+            }
+          }
+        } else if (e.type === 'boss' || e.type === 'boss_archon') {
+          const isArchon = e.type === 'boss_archon';
           const targetX = clamp(p.x + (p.x > rm.width * 0.5 ? -340 : 340), 260, rm.width - 260);
           const targetZ = clamp(lerp(e.z, p.z, 0.5), Z_MIN + 45, Z_MAX - 45);
           e.x = lerp(e.x, targetX, 1 - Math.exp(-stepDt * (e.phase2 ? 2.1 : 1.4)));
           e.z = lerp(e.z, targetZ, 1 - Math.exp(-stepDt * 1.5));
-          e.alt = 92 + Math.sin(this.timeSec * 2.1) * 18;
+          e.alt = (isArchon ? 104 : 92) + Math.sin(this.timeSec * 2.1) * 18;
           if (e.laserActive > 0) e.laserActive -= stepDt;
           e.timer -= stepDt;
 
           if (e.state === 'laserCharge') {
-            if (e.timer <= 0) { e.state = 'laserFire'; e.timer = 0.68; e.laserActive = 0.68; this.shake = 14; playSfx('ult', this.cfg.audioEnabled); }
+            if (e.timer <= 0) {
+              e.state = 'laserFire';
+              e.timer = 0.72;
+              e.laserActive = 0.72;
+              this.shake = 16;
+              playSfx('ult', this.cfg.audioEnabled);
+            }
           } else if (e.state === 'laserFire') {
-            if (Math.abs(p.z - e.laserZ) < 42 && p.alt < 90) this.damagePlayer(e.dmg, dx >= 0 ? 1 : -1);
-            if (e.timer <= 0) { e.state = 'hover'; e.timer = e.phase2 ? 1.2 : 1.7; }
+            const hit1 = Math.abs(p.z - e.laserZ) < 42;
+            const hit2 = e.laserZ2 !== undefined && Math.abs(p.z - e.laserZ2) < 42;
+            if ((hit1 || hit2) && p.alt < 90) this.damagePlayer(e.dmg, dx >= 0 ? 1 : -1);
+            if (e.timer <= 0) { e.state = 'hover'; e.laserZ2 = undefined; e.timer = e.phase2 ? 1.15 : 1.65; }
           } else if (e.timer <= 0) {
             e.atkCycle = (e.atkCycle + 1) % 3;
             if (e.atkCycle === 0) {
-              const cnt = e.phase2 ? 5 : 3;
+              const cnt = isArchon ? (e.phase2 ? 8 : 6) : (e.phase2 ? 5 : 3);
               for (let k = 0; k < cnt; k++) {
-                const spread = (k - (cnt - 1) / 2) * 0.28;
-                const baseA = Math.atan2(p.z - e.z, p.x - e.x) + spread;
+                const spread = isArchon ? (k / cnt) * Math.PI * 2 + this.timeSec : (k - (cnt - 1) / 2) * 0.28;
+                const baseA = isArchon ? spread : Math.atan2(p.z - e.z, p.x - e.x) + spread;
                 this.spawnProjectile({
                   friendly: false, projKind: 'boss', x: e.x, z: e.z, alt: 46,
-                  vx: Math.cos(baseA) * 355, vz: Math.sin(baseA) * 220, dmg: e.dmg - 4, color: 0xff2442, r: 13, zTol: 42, life: 3.4,
+                  vx: Math.cos(baseA) * (isArchon ? 320 : 355), vz: Math.sin(baseA) * (isArchon ? 200 : 220),
+                  dmg: e.dmg - 4, color: isArchon ? 0xffd166 : 0xff2442, r: 13, zTol: 42, life: 3.6,
                 });
               }
-              e.timer = e.phase2 ? 1.4 : 1.85;
+              e.timer = e.phase2 ? 1.35 : 1.85;
             } else if (e.atkCycle === 1) {
-              e.state = 'laserCharge'; e.laserZ = p.z; e.timer = e.phase2 ? 0.72 : 0.90;
+              e.state = 'laserCharge';
+              e.laserZ = p.z;
+              // Bloodmoon Pontiff fires DUAL Z-lane Sacred Laser Matrix!
+              e.laserZ2 = isArchon ? clamp(p.z > Z_MID ? p.z - 105 : p.z + 105, Z_MIN + 36, Z_MAX - 36) : undefined;
+              e.timer = e.phase2 ? 0.72 : 0.90;
             } else {
-              const mCnt = e.phase2 ? 4 : 3;
+              const mCnt = isArchon ? (e.phase2 ? 6 : 4) : (e.phase2 ? 4 : 3);
               for (let k = 0; k < mCnt; k++) {
-                const mx = k === 0 ? p.x : clamp(p.x + (Math.random() - 0.5) * 440, 140, rm.width - 140);
+                const mx = k === 0 ? p.x : clamp(p.x + (Math.random() - 0.5) * 460, 140, rm.width - 140);
                 const mz = k === 0 ? p.z : clamp(Z_MIN + 35 + Math.random() * (Z_MAX - Z_MIN - 60), Z_MIN + 25, Z_MAX - 20);
-                this.warnings.push({ x: mx, z: mz, r: 95, zR: 52, t: 0, dur: 0.95 + k * 0.14, dmg: e.dmg });
+                this.warnings.push({ x: mx, z: mz, r: isArchon ? 102 : 95, zR: 54, t: 0, dur: 0.92 + k * 0.14, dmg: e.dmg });
               }
-              e.timer = e.phase2 ? 1.55 : 2.0;
+              e.timer = e.phase2 ? 1.48 : 1.95;
             }
           }
         }
@@ -2495,6 +2940,15 @@ export class DungeonEngine {
         if (g.life <= 0) { this.entityLayer.removeChild(g.spr); g.spr.destroy(); this.ghosts.splice(i, 1); }
         else g.spr.alpha = clamp(g.life * 1.6, 0, 0.58);
       }
+      for (let i = this.dissolves.length - 1; i >= 0; i--) {
+        const d = this.dissolves[i];
+        d.life -= dt;
+        d.spr.y += d.vy * dt;
+        d.spr.scale.x *= 1 + dt * 0.42;
+        d.spr.scale.y *= 1 + dt * 0.55;
+        d.spr.alpha = clamp((d.life / d.maxLife) * 0.9, 0, 0.9);
+        if (d.life <= 0) { this.entityLayer.removeChild(d.spr); d.spr.destroy(); this.dissolves.splice(i, 1); }
+      }
       for (let i = this.slashes.length - 1; i >= 0; i--) {
         this.slashes[i].life -= dt * 5.2;
         if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
@@ -2547,6 +3001,8 @@ export class DungeonEngine {
     // Leave clean space at bottom on portrait phones for virtual joystick & action buttons!
     const bottomAnchor = isPortrait ? 0.78 : isCompactLandscape ? 0.90 : 0.88;
     const worldOffY = viewH * bottomAnchor - Z_MAX * worldScale;
+    this.lastWorldScale = worldScale;
+    this.lastWorldOffY = worldOffY;
 
     const sx = this.shake > 0.3 ? (Math.random() - 0.5) * this.shake : 0;
     const sy = this.shake > 0.3 ? (Math.random() - 0.5) * this.shake : 0;
@@ -2645,13 +3101,30 @@ export class DungeonEngine {
       e.root.position.set(e.x, e.z);
       e.root.zIndex = e.z;
 
-      const spec = this.bundle.enemyFrames[e.type] || this.bundle.enemyFrames.stalker;
+      const frameKey = e.type === 'boss_blade' ? 'reaper' : e.type === 'boss_archon' ? 'boss' : e.type;
+      const spec = this.bundle.enemyFrames[frameKey] || this.bundle.enemyFrames.stalker;
+      const bossFlag = isBossType(e.type);
+      const floatingBoss = e.type === 'boss' || e.type === 'boss_archon';
       let fIdx = 0;
-      if (e.type === 'boss') fIdx = e.phase2 || e.state === 'laserCharge' || e.state === 'laserFire' ? 1 : 0;
+      if (floatingBoss) fIdx = e.phase2 || e.state === 'laserCharge' || e.state === 'laserFire' ? 1 : 0;
+      else if (e.type === 'boss_blade') fIdx = e.state === 'windup' ? 1 : e.state === 'bladeDash' ? 2 : 0;
       else if (e.type === 'wraith') fIdx = e.state === 'charge' ? 1 : e.state === 'cast' ? 2 : 0;
       else fIdx = e.state === 'windup' ? 1 : e.state === 'attack' ? 2 : 0;
 
-      const drawH = e.type === 'boss' ? 268 : e.type === 'heavy' ? 138 : e.type === 'reaper' ? 128 : e.type === 'wraith' ? 114 : 104;
+      const drawH =
+        e.type === 'boss_archon'
+          ? 288
+          : e.type === 'boss'
+          ? 268
+          : e.type === 'boss_blade'
+          ? 216
+          : e.type === 'heavy'
+          ? 138
+          : e.type === 'reaper'
+          ? 128
+          : e.type === 'wraith'
+          ? 114
+          : 104;
       const baseSc = drawH / Math.max(1, spec.cellH);
       const eSpd = Math.hypot(e.vx, e.vz);
       let gaitY = 0; let gaitTilt = 0; let gSqX = 1; let gSqY = 1;
@@ -2667,38 +3140,49 @@ export class DungeonEngine {
           gSqX = 1 + Math.cos(cyc * 2) * 0.035;
           gSqY = 1 - Math.cos(cyc * 2) * 0.035;
         }
-      } else if (e.type !== 'boss') {
-        gaitTilt = e.hurtT > 0 ? 0.18 : e.state === 'attack' ? -0.16 : clamp(-e.vx * e.facing * 0.0003, -0.12, 0.12);
+      } else if (!floatingBoss) {
+        gaitTilt = e.hurtT > 0 ? 0.18 : e.state === 'attack' || e.state === 'bladeDash' ? -0.18 : clamp(-e.vx * e.facing * 0.0003, -0.12, 0.12);
       }
 
       e.spr.texture = spec.frames[fIdx] || spec.frames[0];
       e.flashSpr.texture = e.spr.texture;
-      const faceSign = e.type === 'boss' ? 1 : -e.facing;
-      e.spr.position.set(0, -e.alt + gaitY + (e.type === 'boss' ? 0 : 4));
+      const faceSign = floatingBoss ? 1 : -e.facing;
+      e.spr.position.set(0, -e.alt + gaitY + (floatingBoss ? 0 : 4));
       e.flashSpr.position.copyFrom(e.spr.position);
       e.spr.scale.set(baseSc * faceSign * gSqX, baseSc * gSqY);
       e.flashSpr.scale.copyFrom(e.spr.scale);
       e.spr.rotation = gaitTilt * faceSign;
       e.flashSpr.rotation = e.spr.rotation;
-      e.spr.tint = e.frozenT > 0 ? 0x8be9fd : 0xffffff;
+      e.spr.tint =
+        e.frozenT > 0
+          ? 0x8be9fd
+          : e.type === 'boss_blade'
+          ? 0xe9b8ff
+          : e.type === 'boss_archon'
+          ? 0xffe2a8
+          : 0xffffff;
       e.flashSpr.alpha = e.hurtT > 0 ? 0.72 : 0;
 
       // Shadow, super armor, boss halo & compact HP bar
       const eSh = clamp(1 - e.alt / 260, 0.45, 1);
       e.statusGfx.clear();
-      e.statusGfx.ellipse(0, 2, (e.type === 'boss' ? 54 : e.type === 'heavy' ? 34 : 24) * eSh, 8 * eSh).fill({ color: 0x000000, alpha: 0.56 });
-      if (e.superArmor && e.type !== 'boss') {
+      e.statusGfx.ellipse(0, 2, (bossFlag ? 54 : e.type === 'heavy' ? 34 : 24) * eSh, 8 * eSh).fill({ color: 0x000000, alpha: 0.56 });
+      if (e.superArmor && !bossFlag) {
         e.statusGfx.ellipse(0, -e.alt - e.h * 0.45, e.w * 0.72, e.h * 0.56).stroke({ color: 0xffd166, width: 2.6 });
       }
-      if (e.type === 'boss') {
-        e.statusGfx.circle(0, -e.alt - 36, 118).stroke({ color: e.phase2 ? 0xff2442 : 0xef1e3a, width: 2.5, alpha: 0.65 });
+      if (bossFlag) {
+        const haloCol = e.type === 'boss_blade' ? 0xc084fc : e.type === 'boss_archon' ? 0xffd43b : e.phase2 ? 0xff2442 : 0xef1e3a;
+        e.statusGfx.circle(0, -e.alt - (floatingBoss ? 36 : 74), floatingBoss ? 118 : 88).stroke({ color: haloCol, width: 2.8, alpha: 0.70 });
+        if (e.type === 'boss_archon') {
+          e.statusGfx.circle(0, -e.alt - 36, 134).stroke({ color: 0xff2442, width: 1.8, alpha: 0.52 });
+        }
       }
-      if (e.frozenT > 0 && e.type !== 'boss') {
+      if (e.frozenT > 0 && !bossFlag) {
         e.statusGfx.poly([-24, -e.alt, -16, -e.alt - e.h * 0.9, 16, -e.alt - e.h * 0.9, 24, -e.alt]).fill({ color: 0x7dd3fc, alpha: 0.34 }).stroke({ color: 0xe0f2fe, width: 1.5 });
       }
 
       e.hpBarGfx.clear();
-      if (e.type !== 'boss') {
+      if (!bossFlag) {
         const bw = e.hpBars >= 2 ? 68 : 48;
         const bx = -bw * 0.5;
         const by = -e.alt - e.h - 14;
@@ -2724,14 +3208,18 @@ export class DungeonEngine {
       this.warnGfx.ellipse(w.x, w.z, w.r * prog, w.zR * prog).fill({ color: 0xff2442, alpha: 0.42 });
     }
     for (const e of rm.enemies) {
-      if (e.hp > 0 && e.type === 'boss') {
-        if (e.state === 'laserCharge') {
-          this.warnGfx.rect(0, e.laserZ - 38, rm.width, 76).fill({ color: 0xff1e3c, alpha: 0.25 }).stroke({ color: 0xff3858, width: 2.5 });
-        } else if (e.laserActive > 0) {
-          this.warnGfx
-            .rect(0, e.laserZ - 48, rm.width, 96).fill({ color: 0xff1e3c, alpha: 0.42 })
-            .rect(0, e.laserZ - 26, rm.width, 52).fill({ color: 0xff1e3c, alpha: 0.92 })
-            .rect(0, e.laserZ - 10, rm.width, 20).fill({ color: 0xffffff, alpha: 0.95 });
+      if (e.hp > 0 && (e.type === 'boss' || e.type === 'boss_archon')) {
+        const lanes = e.laserZ2 !== undefined ? [e.laserZ, e.laserZ2] : [e.laserZ];
+        const col = e.type === 'boss_archon' ? 0xffaa00 : 0xff1e3c;
+        for (const lz of lanes) {
+          if (e.state === 'laserCharge') {
+            this.warnGfx.rect(0, lz - 38, rm.width, 76).fill({ color: col, alpha: 0.25 }).stroke({ color: 0xff3858, width: 2.5 });
+          } else if (e.laserActive > 0) {
+            this.warnGfx
+              .rect(0, lz - 48, rm.width, 96).fill({ color: col, alpha: 0.42 })
+              .rect(0, lz - 26, rm.width, 52).fill({ color: col, alpha: 0.92 })
+              .rect(0, lz - 10, rm.width, 20).fill({ color: 0xffffff, alpha: 0.95 });
+          }
         }
       }
     }
@@ -2778,7 +3266,28 @@ export class DungeonEngine {
       }
     }
 
-    // 6. Screen-space flash & room shutter
+    // 6. WebGL2 Custom GLSL Post-Process Filter (Zero Idle Cost!) & Screen Flash
+    const bossP2Active = rm.enemies.some((e) => e.hp > 0 && isBossType(e.type) && e.phase2);
+    if (this.shaderFilter) {
+      const fParams = {
+        shock: this.fxShock,
+        chroma: this.fxChroma,
+        witch: clamp(this.witchT / 0.35, 0, 1),
+        rage: bossP2Active ? 0.65 : 0,
+        cx: this.fxCenterX,
+        cy: this.fxCenterY,
+        aspect: viewW / Math.max(1, viewH),
+      };
+      if (this.shaderFilter.isActive(fParams)) {
+        this.shaderFilter.setState(this.timeSec, fParams);
+        if (!this.app.stage.filters || this.app.stage.filters.length === 0) {
+          this.app.stage.filters = [this.shaderFilter];
+        }
+      } else if (this.app.stage.filters && this.app.stage.filters.length > 0) {
+        this.app.stage.filters = null;
+      }
+    }
+
     this.overlayGfx.clear();
     if (this.zapFlash > 0.04) {
       this.overlayGfx.rect(0, 0, viewW, viewH).fill({ color: this.kit.hex, alpha: this.zapFlash * 0.20 });
@@ -2842,7 +3351,7 @@ export class DungeonEngine {
             stagger: tgt.stagger,
             maxStagger: tgt.maxStagger,
             brokenT: tgt.brokenT,
-            isBoss: tgt.type === 'boss',
+            isBoss: isBossType(tgt.type),
           }
         : null,
       minimap: {
@@ -2860,6 +3369,11 @@ export class DungeonEngine {
         })),
       },
       relics: this.relics,
+      witchTime: this.witchT,
+      bossPhase2: rm.enemies.some((e) => e.hp > 0 && isBossType(e.type) && e.phase2),
+      shadowBuffT: this.shadowHasteT,
+      asuraBerserk: this.cfg.stats.sets.asura >= 4 && this.p.hp < this.p.maxHp * 0.55,
+      gamepadConnected: this.gamepadConnected,
     });
   }
 }

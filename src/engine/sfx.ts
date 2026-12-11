@@ -16,7 +16,20 @@ export type SfxKind =
   | 'break'
   | 'forge_ok'
   | 'forge_fail'
+  | 'witch'
+  | 'thunder'
   | 'click';
+
+export function vibrate(pattern: number | number[], enabled = true): void {
+  if (!enabled) return;
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore on browsers without haptics permission
+  }
+}
 
 function ensureAudio(): AudioContext | null {
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -153,5 +166,43 @@ export function playSfx(type: SfxKind, enabled = true): void {
       osc.start(t0 + i * 0.03);
       osc.stop(t0 + 0.52);
     });
+  } else if (type === 'witch') {
+    // Crystalline reverse-shimmer time-slow chime (Bayonetta / Honkai inspired)
+    [1318, 987, 784, 587, 440].forEach((f, idx) => {
+      const osc = ac.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t0 + idx * 0.028);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.52, t0 + idx * 0.028 + 0.36);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.09, t0 + idx * 0.028);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + idx * 0.028 + 0.38);
+      osc.connect(g).connect(ac.destination);
+      osc.start(t0 + idx * 0.028);
+      osc.stop(t0 + idx * 0.028 + 0.4);
+    });
+  } else if (type === 'thunder') {
+    if (sfxNoise) {
+      const src = ac.createBufferSource();
+      src.buffer = sfxNoise;
+      const bp = ac.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3400, t0);
+      bp.frequency.exponentialRampToValueAtTime(420, t0 + 0.16);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.15, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.18);
+      src.connect(bp).connect(g).connect(ac.destination);
+      src.start(t0, 0, 0.2);
+    }
+    const osc = ac.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(920, t0);
+    osc.frequency.exponentialRampToValueAtTime(110, t0 + 0.14);
+    const g2 = ac.createGain();
+    g2.gain.setValueAtTime(0.09, t0);
+    g2.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
+    osc.connect(g2).connect(ac.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.16);
   }
 }

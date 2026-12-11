@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Eye,
+  BookOpen,
   Flame,
   Hammer,
   Home,
+  Maximize2,
+  Minimize2,
+  Music,
   RotateCcw,
   Sparkles,
   Swords,
@@ -13,16 +16,18 @@ import {
 } from 'lucide-react';
 import { ASSETS_MANIFEST } from './data/assetsManifest';
 import { DifficultyId, DungeonId, HERO_KITS, HeroId } from './data/gameData';
+import { bgmPlayer } from './engine/bgm';
 import { DojoPreviewCanvas } from './engine/DojoPreviewCanvas';
 import { expForNextLevel, useGameStore } from './state/useGameStore';
-import { AsciiGalleryPanel } from './components/AsciiGalleryPanel';
+import { CodexSavePanel } from './components/CodexSavePanel';
 import { DungeonSelectPanel } from './components/DungeonSelectPanel';
 import { DungeonView } from './components/DungeonView';
 import { GearForgePanel } from './components/GearForgePanel';
 import { HeroSelectPanel } from './components/HeroSelectPanel';
+import { LoadingOverlay } from './components/LoadingOverlay';
 import { SkillsDojoPanel } from './components/SkillsDojoPanel';
 
-type HubTab = 'dungeons' | 'forge' | 'skills' | 'heroes' | 'ascii';
+type HubTab = 'dungeons' | 'forge' | 'skills' | 'heroes' | 'codex';
 type ScreenMode = 'home' | 'hub' | 'dungeon';
 
 export function App() {
@@ -31,14 +36,19 @@ export function App() {
     activeStats,
     selectHero,
     toggleAudio,
+    toggleBgm,
+    updateTouchSettings,
     equipItem,
     unequipSlot,
     dismantleItem,
     craftAbyssBox,
     enhanceSlot,
+    reforgeSlot,
     upgradeSkill,
     buyPotions,
     commitDungeonRewards,
+    exportSaveCode,
+    importSaveCode,
     resetSave,
   } = useGameStore();
 
@@ -47,6 +57,7 @@ export function App() {
   const [tab, setTab] = useState<HubTab>('dungeons');
   const [selectedDungeon, setSelectedDungeon] = useState<DungeonId>('sanctum');
   const [selectedDiff, setSelectedDiff] = useState<DifficultyId>('normal');
+  const [isFs, setIsFs] = useState<boolean>(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
 
   const heroId = save.activeHero;
   const kit = HERO_KITS[heroId];
@@ -57,6 +68,37 @@ export function App() {
     document.documentElement.style.setProperty('--accent', kit.accent);
     document.documentElement.style.setProperty('--accent-alt', kit.alt);
   }, [kit.accent, kit.alt]);
+
+  // Dynamic Procedural WebAudio BGM Lifecycle + Safe Gesture Unlock
+  useEffect(() => {
+    bgmPlayer.setEnabled(save.bgmEnabled && save.audioEnabled);
+  }, [save.bgmEnabled, save.audioEnabled]);
+
+  useEffect(() => {
+    if (screen === 'hub') bgmPlayer.setMode('hub');
+    else if (screen === 'home') bgmPlayer.setMode('off');
+  }, [screen]);
+
+  useEffect(() => {
+    const unlock = () => bgmPlayer.unlock();
+    const onFs = () => setIsFs(Boolean(document.fullscreenElement));
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    document.addEventListener('fullscreenchange', onFs);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      document.removeEventListener('fullscreenchange', onFs);
+    };
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   // Listen to messages from the Full-Screen Interactive ASCII Homepage iframe
   useEffect(() => {
@@ -69,10 +111,11 @@ export function App() {
         if (['cyber', 'crimson', 'frost', 'jade'].includes(d.heroId)) {
           selectHero(d.heroId as HeroId);
         }
+        bgmPlayer.unlock();
         if (d.tab === 'play') {
           setScreen('dungeon');
         } else {
-          const validTabs: HubTab[] = ['dungeons', 'forge', 'skills', 'heroes', 'ascii'];
+          const validTabs: HubTab[] = ['dungeons', 'forge', 'skills', 'heroes', 'codex'];
           setTab(validTabs.includes(d.tab) ? d.tab : 'dungeons');
           setScreen('hub');
         }
@@ -87,7 +130,7 @@ export function App() {
     return (
       <div style={{ position: 'fixed', inset: 0, background: '#030304', overflow: 'hidden' }}>
         <iframe
-          src={`/ascii-home.html?hero=${heroId}`}
+          src={`./ascii-home.html?hero=${heroId}`}
           title="R — Interactive ASCII Homepage"
           style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
         />
@@ -106,7 +149,11 @@ export function App() {
         potHp={save.potHp}
         potMp={save.potMp}
         audioEnabled={save.audioEnabled}
+        bgmEnabled={save.bgmEnabled}
+        touchSettings={save.touchSettings}
         onToggleAudio={toggleAudio}
+        onToggleBgm={toggleBgm}
+        onUpdateTouch={updateTouchSettings}
         onCommitRewards={(rewards) => {
           commitDungeonRewards({
             heroId,
@@ -122,6 +169,7 @@ export function App() {
   // 3. COMMERCIAL 3-COLUMN TOWN HUB
   return (
     <div className="client-shell">
+      <LoadingOverlay />
       <div
         className="client-bg-scene"
         style={{ backgroundImage: `url(${ASSETS_MANIFEST.scenes[heroId]})` }}
@@ -160,8 +208,18 @@ export function App() {
           <div className="res-pill stats-pill" style={{ color: '#94a3b8' }}>
             通关 {save.records.clears} · 斩敌 {save.records.totalKills}
           </div>
+          <button
+            className={`icon-btn ${save.bgmEnabled ? 'active-touch-btn' : ''}`}
+            onClick={toggleBgm}
+            title="动态合成 BGM 开关"
+          >
+            <Music size={15} />
+          </button>
           <button className="icon-btn" onClick={toggleAudio} title="音效开关">
             {save.audioEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
+          <button className="icon-btn" onClick={toggleFullscreen} title="切换全屏沉浸模式">
+            {isFs ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
           <button
             className="icon-btn"
@@ -199,14 +257,14 @@ export function App() {
             <Users size={20} />
             <span>英雄名录</span>
           </button>
-          <button className={`nav-item ${tab === 'ascii' ? 'active' : ''}`} onClick={() => setTab('ascii')}>
-            <Eye size={20} />
-            <span>全屏首页</span>
+          <button className={`nav-item ${tab === 'codex' ? 'active' : ''}`} onClick={() => setTab('codex')}>
+            <BookOpen size={20} />
+            <span>图鉴存档</span>
           </button>
         </nav>
 
         {/* Center Live WebGL2 Hero Stage */}
-        <section className={`hero-stage-col ${tab === 'forge' || tab === 'skills' || tab === 'ascii' ? 'mobile-collapse-stage' : ''}`}>
+        <section className={`hero-stage-col ${tab === 'forge' || tab === 'skills' || tab === 'codex' ? 'mobile-collapse-stage' : ''}`}>
           <div className="hero-stage-canvas">
             <div className="hero-stage-overlay-top">
               <div className="hero-name-plate">
@@ -300,12 +358,14 @@ export function App() {
             <GearForgePanel
               equipped={save.equipped}
               inventory={save.inventory}
+              sets={activeStats.sets}
               gold={save.gold}
               shards={save.shards}
               onEquip={equipItem}
               onUnequip={unequipSlot}
               onDismantle={dismantleItem}
               onEnhance={enhanceSlot}
+              onReforge={reforgeSlot}
               onCraftBox={craftAbyssBox}
             />
           )}
@@ -327,11 +387,15 @@ export function App() {
               onSelectHero={selectHero}
             />
           )}
-          {tab === 'ascii' && (
-            <AsciiGalleryPanel
-              heroId={heroId}
-              onSelectHero={selectHero}
-              onOpenFullscreen={() => setScreen('home')}
+          {tab === 'codex' && (
+            <CodexSavePanel
+              save={save}
+              stats={activeStats}
+              onToggleAudio={toggleAudio}
+              onToggleBgm={toggleBgm}
+              onUpdateTouch={updateTouchSettings}
+              onExportSave={exportSaveCode}
+              onImportSave={importSaveCode}
             />
           )}
         </main>
