@@ -14,6 +14,14 @@ import {
   SetId,
   TITLE_CATALOG,
 } from '../data/gameData';
+import {
+  findJobSpec,
+  JobBranchId,
+  QUEST_CATALOG,
+  QuestProgressContext,
+  SKILL_TREE_NODES,
+  TreeNodeId,
+} from '../data/storyData';
 import { playSfx, vibrate } from '../engine/sfx';
 
 const SAVE_KEY = 'eclipse_blade_commercial_save_v1';
@@ -23,6 +31,9 @@ export interface HeroProgression {
   exp: number;
   sp: number;
   skillLevels: [number, number, number, number];
+  jobId: JobBranchId | null;
+  awakened2: boolean;
+  skillTree: Partial<Record<TreeNodeId, number>>;
 }
 
 export interface TouchSettings {
@@ -39,6 +50,8 @@ export interface SaveRecords {
   bestEndlessWave: number;
   witchDodges: number;
   maxEnhanceReached: number;
+  reforgeCount: number;
+  claimedQuests: string[];
   enemyKills: Record<string, number>;
   dungeonGrades: Partial<Record<DungeonId, string>>;
   titles: string[];
@@ -83,6 +96,16 @@ export interface ComputedHeroStats {
   skillLevels: [number, number, number, number];
   sets: ActiveSetState;
   unlockedTitles: string[];
+  staggerMul: number;
+  dashCdMul: number;
+  startEnergy: number;
+  killHeal: number;
+  witchBonusSec: number;
+  extraWisp: number;
+  jobThunderProc: number;
+  jobTitle: string;
+  jobBadge: string;
+  jobColor: string;
 }
 
 export interface EnhanceResult {
@@ -130,7 +153,15 @@ function createStarterSave(): GameSave {
   };
   const bagBonus = rollEquipmentDrop({ forcedSlot: 'core', guaranteedMinRarity: 'epic', tierScale: 1.05 });
 
-  const baseHero = (): HeroProgression => ({ lv: 1, exp: 0, sp: 3, skillLevels: [1, 1, 1, 1] });
+  const baseHero = (): HeroProgression => ({
+    lv: 1,
+    exp: 0,
+    sp: 4,
+    skillLevels: [1, 1, 1, 1],
+    jobId: null,
+    awakened2: false,
+    skillTree: {},
+  });
 
   return {
     activeHero: 'cyber',
@@ -162,6 +193,8 @@ function createStarterSave(): GameSave {
       bestEndlessWave: 0,
       witchDodges: 0,
       maxEnhanceReached: 5,
+      reforgeCount: 0,
+      claimedQuests: [],
       enemyKills: {},
       dungeonGrades: {},
       titles: ['蚀界初醒者'],
@@ -175,16 +208,25 @@ function loadSave(): GameSave {
     if (!raw) return createStarterSave();
     const parsed = JSON.parse(raw) as Partial<GameSave>;
     const def = createStarterSave();
+    const mergedHeroes = { ...def.heroes };
+    for (const hid of ['cyber', 'crimson', 'frost', 'jade'] as HeroId[]) {
+      mergedHeroes[hid] = {
+        ...def.heroes[hid],
+        ...(parsed.heroes?.[hid] || {}),
+        skillTree: { ...(parsed.heroes?.[hid]?.skillTree || {}) },
+      };
+    }
     return {
       ...def,
       ...parsed,
       touchSettings: { ...def.touchSettings, ...(parsed.touchSettings || {}) },
-      heroes: { ...def.heroes, ...(parsed.heroes || {}) },
+      heroes: mergedHeroes,
       equipped: { ...def.equipped, ...(parsed.equipped || {}) },
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : def.inventory,
       records: {
         ...def.records,
         ...(parsed.records || {}),
+        claimedQuests: Array.isArray(parsed.records?.claimedQuests) ? parsed.records!.claimedQuests : [],
         enemyKills: { ...(parsed.records?.enemyKills || {}) },
       },
     };
@@ -203,6 +245,42 @@ export function getUnlockedTitleIds(rec: SaveRecords): string[] {
   return Array.from(out);
 }
 
+export function buildQuestContext(save: GameSave, heroId: HeroId): QuestProgressContext {
+  const prog = save.heroes[heroId];
+  const treePointsSpent = Object.values(prog.skillTree || {}).reduce((acc, v) => acc + (v || 0), 0);
+  const rec = save.records;
+  return {
+    heroLv: prog.lv,
+    hasJob: Boolean(prog.jobId),
+    hasAwaken2: Boolean(prog.awakened2),
+    treePointsSpent,
+    clears: rec.clears || 0,
+    totalKills: rec.totalKills || 0,
+    maxCombo: rec.maxCombo || 0,
+    maxEnhance: rec.maxEnhanceReached || 0,
+    reforgeCount: rec.reforgeCount || 0,
+    witchDodges: rec.witchDodges || 0,
+    bladeBossKills: rec.enemyKills?.boss_blade || 0,
+    archonBossKills: rec.enemyKills?.boss_archon || 0,
+    sanctumCleared: Boolean(rec.dungeonGrades?.sanctum),
+    catacombsCleared: Boolean(rec.dungeonGrades?.catacombs),
+    cathedralCleared: Boolean(rec.dungeonGrades?.cathedral),
+  };
+}
+
+export function getClaimableQuestCount(save: GameSave): number {
+  const ctx = buildQuestContext(save, save.activeHero);
+  const claimed = new Set(save.records.claimedQuests || []);
+  let count = 0;
+  for (const q of QUEST_CATALOG) {
+    if (claimed.has(q.id)) continue;
+    if (q.prereqQuestId && !claimed.has(q.prereqQuestId)) continue;
+    const p = q.getProgress(ctx);
+    if (p.cur >= p.target) count++;
+  }
+  return count;
+}
+
 export function computeHeroStats(save: GameSave, heroId: HeroId): ComputedHeroStats {
   const kit = HERO_KITS[heroId];
   const prog = save.heroes[heroId];
@@ -211,12 +289,21 @@ export function computeHeroStats(save: GameSave, heroId: HeroId): ComputedHeroSt
   let atk = kit.atk + (lv - 1) * 4;
   let maxHp = kit.maxHp + (lv - 1) * 18;
   let speed = kit.speed;
+  let range = kit.range;
   let critChance = heroId === 'cyber' ? 0.25 : 0.15;
   let cdrSum = 0;
   let lifesteal = heroId === 'crimson' ? 3 : 0;
+  let killHeal = heroId === 'crimson' ? 6 : 0;
   let skillDmgSum = 0;
   let energyMul = 1.0;
-  let gearScore = lv * 32;
+  let startShield = heroId === 'frost' ? 28 + (lv - 1) * 4 : 0;
+  let staggerMul = 1.0;
+  let dashCdMul = 1.0;
+  let startEnergy = 40;
+  let witchBonusSec = 0;
+  let extraWisp = 0;
+  let jobThunderProc = 0;
+  let gearScore = lv * 34;
 
   const sets: ActiveSetState = { thunder: 0, shadow: 0, asura: 0 };
 
@@ -234,6 +321,78 @@ export function computeHeroStats(save: GameSave, heroId: HeroId): ComputedHeroSt
     gearScore += calcGearScore(it);
     if (it.setId && Object.prototype.hasOwnProperty.call(sets, it.setId)) {
       sets[it.setId as SetId] += 1;
+    }
+  }
+
+  // Apply 4-Tier Visual Skill Tree Nodes!
+  const tree = prog.skillTree || {};
+  const rSword = tree.sword_mastery || 0;
+  const rVital = tree.vital_body || 0;
+  const rCrit = tree.crit_edge || 0;
+  const rStag = tree.stagger_break || 0;
+  const rSwift = tree.swift_flow || 0;
+  const rWrath = tree.job_wrath || 0;
+  const rChrono = tree.job_chrono || 0;
+  const rNeo = tree.neo_transcend || 0;
+
+  atk += rSword * 7;
+  maxHp += rVital * 26;
+  startShield += rVital * 10;
+  critChance += rCrit * 0.06;
+  staggerMul += rStag * 0.22;
+  skillDmgSum += rStag * 0.08 + rWrath * 0.16;
+  cdrSum += rSwift * 0.06;
+  speed += rSwift * 16;
+  lifesteal += rWrath * 3;
+  energyMul += rChrono * 0.25;
+  dashCdMul *= Math.max(0.65, 1 - rChrono * 0.15);
+  if (rNeo >= 1) {
+    atk = Math.round(atk * 1.22);
+    maxHp = Math.round(maxHp * 1.20);
+    critChance += 0.10;
+    startEnergy = 100;
+  }
+  const treeTotal = rSword + rVital + rCrit + rStag + rSwift + rWrath + rChrono + rNeo;
+  gearScore += treeTotal * 28 + (rNeo >= 1 ? 120 : 0);
+
+  // Apply Class Advancement (一转 Lv.3) & Secondary Awakening (二次觉醒 Lv.8)!
+  const jobSpec = findJobSpec(prog.jobId);
+  let jobTitle = kit.classTitle;
+  let jobBadge = '未转职 · 见习斩影';
+  let jobColor = kit.accent;
+
+  if (jobSpec) {
+    jobTitle = prog.awakened2 ? `${jobSpec.awaken2Name} // ${jobSpec.awaken2En}` : `${jobSpec.name} // ${jobSpec.enName}`;
+    jobBadge = prog.awakened2 ? `👑 ${jobSpec.awaken2Name}` : jobSpec.badge;
+    jobColor = jobSpec.color;
+    if (jobSpec.atkPct) atk = Math.round(atk * (1 + jobSpec.atkPct));
+    if (jobSpec.hpPct) maxHp = Math.round(maxHp * (1 + jobSpec.hpPct));
+    if (jobSpec.critAdd) critChance += jobSpec.critAdd;
+    if (jobSpec.cdrAdd) cdrSum += jobSpec.cdrAdd;
+    if (jobSpec.skillDmgAdd) skillDmgSum += jobSpec.skillDmgAdd;
+    if (jobSpec.lifestealAdd) lifesteal += jobSpec.lifestealAdd;
+    if (jobSpec.killHealAdd) killHeal += jobSpec.killHealAdd;
+    if (jobSpec.speedAdd) speed += jobSpec.speedAdd;
+    if (jobSpec.rangePct) range = Math.round(range * (1 + jobSpec.rangePct));
+    if (jobSpec.shieldAdd) startShield += jobSpec.shieldAdd;
+    if (jobSpec.staggerAdd) staggerMul += jobSpec.staggerAdd;
+    if (jobSpec.energyMulAdd) energyMul += jobSpec.energyMulAdd;
+    if (jobSpec.witchBonusSec) witchBonusSec += jobSpec.witchBonusSec;
+    if (jobSpec.extraWisp) extraWisp += jobSpec.extraWisp;
+    if (jobSpec.jobThunderProc) jobThunderProc += jobSpec.jobThunderProc;
+    gearScore += 140;
+
+    if (prog.awakened2) {
+      skillDmgSum += 0.22;
+      atk = Math.round(atk * 1.12);
+      energyMul += 0.35;
+      startShield += 25;
+      if (jobSpec.id === 'crimson_berserk') { killHeal += 14; maxHp = Math.round(maxHp * 1.18); }
+      if (jobSpec.id === 'frost_empress') { startShield += 55; critChance += 0.12; }
+      if (jobSpec.id === 'frost_paladin') { startShield += 60; lifesteal += 5; }
+      if (jobSpec.id === 'jade_exorcist') { extraWisp += 1; cdrSum += 0.12; }
+      if (jobSpec.id === 'cyber_chrono') { dashCdMul *= 0.75; }
+      gearScore += 240;
     }
   }
 
@@ -264,19 +423,29 @@ export function computeHeroStats(save: GameSave, heroId: HeroId): ComputedHeroSt
     maxHp,
     maxMp: kit.maxMp + (lv - 1) * 6,
     atk,
-    speed: Math.min(480, speed),
-    range: kit.range,
-    critChance: Math.min(0.88, critChance),
-    cdrMul: Math.max(0.48, 1 - cdrSum),
+    speed: Math.min(520, speed),
+    range,
+    critChance: Math.min(0.92, critChance),
+    cdrMul: Math.max(0.42, 1 - cdrSum),
     lifesteal,
     skillDmgMul: 1 + skillDmgSum,
     energyMul,
-    startShield: heroId === 'frost' ? 28 + (lv - 1) * 4 : 0,
+    startShield,
     weaponEnhance: save.equipped.weapon?.enhance || 0,
     gearScore,
     skillLevels: prog.skillLevels,
     sets,
     unlockedTitles,
+    staggerMul,
+    dashCdMul,
+    startEnergy,
+    killHeal,
+    witchBonusSec,
+    extraWisp,
+    jobThunderProc,
+    jobTitle,
+    jobBadge,
+    jobColor,
   };
 }
 
@@ -292,6 +461,7 @@ export function useGameStore() {
   }, [save]);
 
   const activeStats = useMemo(() => computeHeroStats(save, save.activeHero), [save]);
+  const claimableQuests = useMemo(() => getClaimableQuestCount(save), [save]);
 
   const selectHero = useCallback((heroId: HeroId) => {
     playSfx('click', save.audioEnabled);
@@ -431,6 +601,7 @@ export function useGameStore() {
       gold: s.gold - GOLD_COST,
       shards: s.shards - SHARD_COST,
       equipped: { ...s.equipped, [slot]: nextItem },
+      records: { ...s.records, reforgeCount: (s.records.reforgeCount || 0) + 1 },
     }));
     return {
       ok: true,
@@ -571,6 +742,176 @@ export function useGameStore() {
     }
   }, []);
 
+  const advanceJob = useCallback((heroId: HeroId, jobId: JobBranchId): { ok: boolean; message: string } => {
+    const prog = save.heroes[heroId];
+    if (prog.lv < 3) return { ok: false, message: '需要英雄等级达到 Lv.3 才可进行一转转职！' };
+    if (prog.jobId === jobId) return { ok: false, message: '当前已处于该转职流派。' };
+    const isSwitch = prog.jobId !== null;
+    const cost = isSwitch ? 300 : 0;
+    if (save.gold < cost) return { ok: false, message: `切换转职流派需要 ${cost} G！` };
+    const spec = findJobSpec(jobId);
+    if (!spec || spec.heroId !== heroId) return { ok: false, message: '转职分支与当前英雄不匹配。' };
+
+    playSfx('epic', save.audioEnabled);
+    vibrate([20, 30, 35], save.touchSettings.haptics);
+    setSave((s) => {
+      const hp = s.heroes[heroId];
+      return {
+        ...s,
+        gold: s.gold - cost,
+        heroes: {
+          ...s.heroes,
+          [heroId]: { ...hp, jobId, sp: hp.sp + (isSwitch ? 0 : 2) },
+        },
+      };
+    });
+    return {
+      ok: true,
+      message: isSwitch
+        ? `🔄 流派切换成功！已转修【${spec.name}】！`
+        : `👑 恭喜完成一转转职【${spec.name}】！（获赠 +2 SP 技能点）`,
+    };
+  }, [save]);
+
+  const awakenSecond = useCallback((heroId: HeroId): { ok: boolean; message: string } => {
+    const prog = save.heroes[heroId];
+    if (prog.lv < 8) return { ok: false, message: '需要英雄等级达到 Lv.8 才可突破二次觉醒！' };
+    if (!prog.jobId) return { ok: false, message: '请先完成 Lv.3 一转转职！' };
+    if (prog.awakened2) return { ok: false, message: '该英雄已完成二次觉醒！' };
+    const GOLD_COST = 600;
+    const SHARD_COST = 20;
+    if (save.gold < GOLD_COST || save.shards < SHARD_COST) {
+      return { ok: false, message: `二次觉醒仪式需要 ${GOLD_COST} G + ${SHARD_COST} 💎！` };
+    }
+    const spec = findJobSpec(prog.jobId)!;
+    playSfx('epic', save.audioEnabled);
+    vibrate([25, 35, 50], save.touchSettings.haptics);
+    setSave((s) => {
+      const hp = s.heroes[heroId];
+      return {
+        ...s,
+        gold: s.gold - GOLD_COST,
+        shards: s.shards - SHARD_COST,
+        heroes: {
+          ...s.heroes,
+          [heroId]: { ...hp, awakened2: true, sp: hp.sp + 3 },
+        },
+      };
+    });
+    return {
+      ok: true,
+      message: `👑 二次觉醒解放！【${spec.awaken2Name}】降临，额外获赠 +3 SP！`,
+    };
+  }, [save]);
+
+  const upgradeTreeNode = useCallback((heroId: HeroId, nodeId: TreeNodeId): { ok: boolean; message: string } => {
+    const node = SKILL_TREE_NODES.find((n) => n.id === nodeId);
+    if (!node) return { ok: false, message: '天赋节点不存在' };
+    const prog = save.heroes[heroId];
+    const curRank = prog.skillTree?.[nodeId] || 0;
+    if (curRank >= node.maxRank) return { ok: false, message: '该天赋已点满！' };
+    if (prog.lv < node.reqLv) return { ok: false, message: `需要等级 Lv.${node.reqLv}` };
+    if (node.reqJob && !prog.jobId) return { ok: false, message: '需先完成 Lv.3 一转转职解锁！' };
+    if (node.reqAwaken2 && !prog.awakened2) return { ok: false, message: '需先完成 Lv.8 二次觉醒解锁！' };
+    const hasParent =
+      node.parents.length === 0 || node.parents.some((pid) => (prog.skillTree?.[pid] || 0) >= 1);
+    if (!hasParent) return { ok: false, message: '需先点亮至少 1 项前置天赋节点！' };
+    if (prog.sp < 1) return { ok: false, message: '可用技能点 SP 不足（升级或完成任务获取 SP）' };
+
+    playSfx('forge_ok', save.audioEnabled);
+    vibrate(14, save.touchSettings.haptics);
+    setSave((s) => {
+      const hp = s.heroes[heroId];
+      return {
+        ...s,
+        heroes: {
+          ...s.heroes,
+          [heroId]: {
+            ...hp,
+            sp: hp.sp - 1,
+            skillTree: { ...(hp.skillTree || {}), [nodeId]: curRank + 1 },
+          },
+        },
+      };
+    });
+    return { ok: true, message: `✨ 天赋【${node.name}】升至 ${curRank + 1}/${node.maxRank}！` };
+  }, [save]);
+
+  const resetSkillTree = useCallback((heroId: HeroId): number => {
+    const prog = save.heroes[heroId];
+    const spent = Object.values(prog.skillTree || {}).reduce((acc, v) => acc + (v || 0), 0);
+    if (spent <= 0) return 0;
+    playSfx('coin', save.audioEnabled);
+    setSave((s) => {
+      const hp = s.heroes[heroId];
+      return {
+        ...s,
+        heroes: {
+          ...s.heroes,
+          [heroId]: { ...hp, sp: hp.sp + spent, skillTree: {} },
+        },
+      };
+    });
+    return spent;
+  }, [save]);
+
+  const claimQuest = useCallback((questId: string): { ok: boolean; message: string; gear?: GearItem } => {
+    const q = QUEST_CATALOG.find((x) => x.id === questId);
+    if (!q) return { ok: false, message: '任务不存在' };
+    const claimed = save.records.claimedQuests || [];
+    if (claimed.includes(questId)) return { ok: false, message: '该任务奖励已领取' };
+    if (q.prereqQuestId && !claimed.includes(q.prereqQuestId)) {
+      return { ok: false, message: '请先完成前置主线章节！' };
+    }
+    const ctx = buildQuestContext(save, save.activeHero);
+    const prog = q.getProgress(ctx);
+    if (prog.cur < prog.target) return { ok: false, message: '任务目标尚未达成！' };
+
+    let bonusGear: GearItem | undefined;
+    if (q.rewardGearRarity) {
+      bonusGear = rollEquipmentDrop({
+        guaranteedMinRarity: q.rewardGearRarity,
+        epicRateBonus: q.rewardGearRarity === 'epic' ? 1.0 : 0.45,
+        tierScale: 1.25,
+      });
+    }
+
+    playSfx('epic', save.audioEnabled);
+    vibrate([18, 28, 30], save.touchSettings.haptics);
+
+    setSave((s) => {
+      const hid = s.activeHero;
+      const hp = { ...s.heroes[hid] };
+      hp.exp += q.rewardExp;
+      if (q.rewardSp) hp.sp += q.rewardSp;
+      while (hp.exp >= expForNextLevel(hp.lv)) {
+        hp.exp -= expForNextLevel(hp.lv);
+        hp.lv += 1;
+        hp.sp += 2;
+      }
+      const nextTitles = [...s.records.titles];
+      if (q.rewardTitle && !nextTitles.includes(q.rewardTitle)) nextTitles.push(q.rewardTitle);
+      return {
+        ...s,
+        gold: s.gold + q.rewardGold,
+        shards: s.shards + q.rewardShards,
+        heroes: { ...s.heroes, [hid]: hp },
+        inventory: bonusGear ? [bonusGear, ...s.inventory].slice(0, 48) : s.inventory,
+        records: {
+          ...s.records,
+          claimedQuests: [...(s.records.claimedQuests || []), questId],
+          titles: nextTitles,
+        },
+      };
+    });
+
+    return {
+      ok: true,
+      message: `🎁 任务【${q.title}】完成！获得 +${q.rewardGold}G · +${q.rewardShards}💎 · +${q.rewardExp}EXP${q.rewardSp ? ` · +${q.rewardSp}SP` : ''}${bonusGear ? ` · [${RARITY_META[bonusGear.rarity].label}] ${bonusGear.name}` : ''}`,
+      gear: bonusGear,
+    };
+  }, [save]);
+
   const resetSave = useCallback(() => {
     const fresh = createStarterSave();
     setSave(fresh);
@@ -579,6 +920,7 @@ export function useGameStore() {
   return {
     save,
     activeStats,
+    claimableQuests,
     selectHero,
     toggleAudio,
     toggleBgm,
@@ -590,6 +932,11 @@ export function useGameStore() {
     enhanceSlot,
     reforgeSlot,
     upgradeSkill,
+    advanceJob,
+    awakenSecond,
+    upgradeTreeNode,
+    resetSkillTree,
+    claimQuest,
     buyPotions,
     commitDungeonRewards,
     exportSaveCode,

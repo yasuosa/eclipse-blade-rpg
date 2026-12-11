@@ -493,7 +493,7 @@ export class DungeonEngine {
     this.p.maxMp = st.maxMp;
     this.p.mp = st.maxMp;
     this.p.shield = st.startShield + (isRush ? 25 : 0);
-    this.p.energy = isRush ? 100 : 40;
+    this.p.energy = isRush ? 100 : Math.min(100, st.startEnergy || 40);
     this.p.atk = st.atk;
     this.p.range = st.range;
     this.p.speed = st.speed;
@@ -501,12 +501,15 @@ export class DungeonEngine {
     this.p.potMp = cfg.potMp;
 
     this.mods.lifesteal = st.lifesteal;
-    this.mods.killHeal = cfg.heroId === 'crimson' ? 6 : 0;
+    this.mods.killHeal = st.killHeal;
     this.mods.cdrMul = st.cdrMul;
     this.mods.critChance = st.critChance;
     this.mods.skillDmgMul = st.skillDmgMul;
+    this.mods.energyMul = st.energyMul;
+    this.mods.staggerMul = st.staggerMul;
+    this.mods.dashCdMul = st.dashCdMul;
     this.mods.roomShield = st.startShield;
-    this.mods.autoWisp = cfg.heroId === 'jade' ? 1 : 0;
+    this.mods.autoWisp = (cfg.heroId === 'jade' ? 1 : 0) + (st.extraWisp || 0);
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -1649,8 +1652,8 @@ export class DungeonEngine {
     }
 
     if (perfectDodge) {
-      this.witchT = 0.92;
-      this.witchCritT = 3.2;
+      this.witchT = 0.92 + (this.cfg.stats.witchBonusSec || 0);
+      this.witchCritT = 3.2 + (this.cfg.stats.witchBonusSec || 0);
       this.witchCd = 3.2;
       this.witchDodges++;
       this.techScore += 85;
@@ -1777,15 +1780,16 @@ export class DungeonEngine {
         if (this.cfg.heroId === 'frost') e.frozenT = Math.max(e.frozenT, 1.2);
         if (this.cfg.heroId === 'jade') e.burnT = 3.5;
 
-        // Epic Set Synergy: 【天御雷霆套】 2pc/4pc Sky Lightning Strike!
-        if (sets.thunder >= 2 && e.hp > 0) {
-          const procChance = sets.thunder >= 4 ? 0.65 : 0.36;
+        // Epic Set Synergy (【天御雷霆套】) + Job Advancement (⚡ 雷霆剑豪) Sky Lightning Strike!
+        const jobBoltChance = this.cfg.stats.jobThunderProc || 0;
+        if ((sets.thunder >= 2 || jobBoltChance > 0) && e.hp > 0) {
+          const procChance = Math.min(0.85, (sets.thunder >= 4 ? 0.65 : sets.thunder >= 2 ? 0.36 : 0) + jobBoltChance);
           if (Math.random() < procChance) {
-            const boltDmg = Math.round(p.atk * (sets.thunder >= 4 ? 1.05 : 0.78));
+            const boltDmg = Math.round(p.atk * (sets.thunder >= 4 ? 1.05 : 0.82));
             this.bolts.push({ x1: e.x + (Math.random() - 0.5) * 36, y1: e.z - 280, x2: e.x, y2: e.z - e.alt - 34, color: 0x38bdf8, life: 0.30 });
             playSfx('thunder', this.cfg.audioEnabled);
             this.spawnRing(e.x, e.z, 0x38bdf8, 86);
-            this.spawnFloat(e.x, e.z - e.alt - 98, '⚡ 天御落雷!', '#38bdf8', false);
+            this.spawnFloat(e.x, e.z - e.alt - 98, sets.thunder >= 2 ? '⚡ 天御落雷!' : '⚡ 剑豪雷罚!', '#38bdf8', false);
             this.hitEnemy(e, boltDmg, true, 0, 120, 10, false);
             if (sets.thunder >= 4) {
               const chain = this.room.enemies.find((o) => o !== e && o.hp > 0 && Math.hypot(o.x - e.x, o.z - e.z) < 230);

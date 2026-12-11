@@ -1448,3 +1448,301 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== SKILL TREE, JOB TRANSFER & STORY QUESTS ==================== */
+.active-quest-strip {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(14, 12, 26, 0.85);
+  border: 1px solid rgba(255, 212, 59, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: all 0.16s;
+}
+.active-quest-strip:hover {
+  border-color: #ffd43b;
+  background: rgba(34, 26, 16, 0.82);
+}
+.active-quest-strip.ready {
+  border-color: #5cff9d;
+  background: rgba(16, 48, 34, 0.72);
+  box-shadow: 0 0 14px rgba(92, 255, 157, 0.25);
+}
+
+.subtab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.subtab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: rgba(14, 12, 24, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 800;
+  transition: all 0.15s;
+}
+.subtab-btn:hover { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
+.subtab-btn.active {
+  color: #fff;
+  border-color: var(--accent);
+  background: rgba(0, 229, 255, 0.14);
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.18);
+}
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd43b;
+  box-shadow: 0 0 8px #ffd43b;
+}
+
+/* Visual 4-Tier SVG Skill Tree */
+.skill-tree-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 12px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 25%, rgba(20, 24, 48, 0.75), rgba(7, 6, 14, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.skill-tree-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+.tree-tier-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tree-tier-label {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: rgba(148, 163, 184, 0.85);
+  font-family: ui-monospace, "PingFang SC", sans-serif;
+}
+.tree-nodes-flex {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.tree-node-card {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: rgba(12, 11, 24, 0.94);
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+.tree-node-card.available {
+  border-color: rgba(0, 229, 255, 0.55);
+  cursor: pointer;
+}
+.tree-node-card.available:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(0, 229, 255, 0.22);
+}
+.tree-node-card.invested {
+  border-color: #5cff9d;
+  background: rgba(14, 34, 28, 0.92);
+}
+.tree-node-card.maxed {
+  border-color: #ffd43b;
+  background: rgba(42, 30, 12, 0.92);
+  box-shadow: 0 0 18px rgba(255, 212, 59, 0.24);
+}
+.tree-node-card.locked {
+  opacity: 0.55;
+}
+
+/* Job Advancement & Awakening */
+.job-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(10, 9, 20, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.job-step {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  opacity: 0.55;
+}
+.job-step.done,
+.job-step.ready { opacity: 1; }
+.job-step-badge {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffd43b;
+}
+.job-step.done .job-step-badge { background: rgba(92, 255, 157, 0.2); color: #5cff9d; }
+.job-step.ready .job-step-badge { background: rgba(255, 212, 59, 0.26); color: #ffd43b; }
+.job-step strong { font-size: 12.5px; }
+.job-step small { font-size: 10.5px; color: var(--text-dim); }
+.job-step-arrow { color: rgba(255, 255, 255, 0.25); font-size: 12px; flex-shrink: 0; }
+
+.job-branch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.job-card {
+  padding: 15px;
+  border-radius: 12px;
+  background: rgba(12, 11, 24, 0.88);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.job-card.selected {
+  background: rgba(16, 18, 34, 0.94);
+  box-shadow: 0 0 24px rgba(0, 229, 255, 0.18);
+}
+
+/* Quests & Visual Novel Dialogue */
+.lore-banner {
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: linear-gradient(125deg, rgba(24, 14, 42, 0.88), rgba(10, 16, 30, 0.9));
+  border: 1px solid rgba(0, 229, 255, 0.26);
+}
+.quest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.quest-card {
+  padding: 13px 15px;
+  border-radius: 11px;
+  background: rgba(10, 9, 20, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.quest-card.ready {
+  border-color: #5cff9d;
+  background: rgba(14, 38, 28, 0.65);
+  box-shadow: 0 0 18px rgba(92, 255, 157, 0.18);
+}
+.quest-card.claimed { opacity: 0.62; }
+.quest-card.locked { opacity: 0.52; }
+.quest-tag {
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: ui-monospace, "PingFang SC", sans-serif;
+}
+.quest-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.quest-status-pill.done { background: rgba(92, 255, 157, 0.15); color: #5cff9d; }
+.quest-status-pill.lock { background: rgba(255, 255, 255, 0.08); color: #94a3b8; }
+.quest-prog-track {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+.quest-prog-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+.quest-rew-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+}
+
+.story-dialogue-box {
+  width: min(640px, 94vw);
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #100d20, #090814);
+  border: 1.5px solid rgba(0, 229, 255, 0.45);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.dialogue-stage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.dialogue-portrait {
+  width: 92px;
+  height: 92px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 2px solid var(--accent);
+  flex-shrink: 0;
+}
+.dialogue-npc-avatar {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,0.12), rgba(6,5,14,0.92));
+  border: 2px solid #00e5ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .job-branch-grid { grid-template-columns: 1fr; }
+  .job-stepper { flex-direction: column; gap: 6px; }
+  .job-step-arrow { transform: rotate(90deg); }
+  .nav-item { padding: 6px 4px; font-size: 9.5px; }
+}

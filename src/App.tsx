@@ -8,6 +8,7 @@ import {
   Minimize2,
   Music,
   RotateCcw,
+  ScrollText,
   Sparkles,
   Swords,
   Users,
@@ -16,24 +17,27 @@ import {
 } from 'lucide-react';
 import { ASSETS_MANIFEST } from './data/assetsManifest';
 import { DifficultyId, DungeonId, HERO_KITS, HeroId } from './data/gameData';
+import { QUEST_CATALOG } from './data/storyData';
 import { bgmPlayer } from './engine/bgm';
 import { DojoPreviewCanvas } from './engine/DojoPreviewCanvas';
-import { expForNextLevel, useGameStore } from './state/useGameStore';
+import { buildQuestContext, expForNextLevel, useGameStore } from './state/useGameStore';
 import { CodexSavePanel } from './components/CodexSavePanel';
 import { DungeonSelectPanel } from './components/DungeonSelectPanel';
 import { DungeonView } from './components/DungeonView';
 import { GearForgePanel } from './components/GearForgePanel';
 import { HeroSelectPanel } from './components/HeroSelectPanel';
 import { LoadingOverlay } from './components/LoadingOverlay';
+import { QuestStoryPanel } from './components/QuestStoryPanel';
 import { SkillsDojoPanel } from './components/SkillsDojoPanel';
 
-type HubTab = 'dungeons' | 'forge' | 'skills' | 'heroes' | 'codex';
+type HubTab = 'dungeons' | 'quests' | 'forge' | 'skills' | 'heroes' | 'codex';
 type ScreenMode = 'home' | 'hub' | 'dungeon';
 
 export function App() {
   const {
     save,
     activeStats,
+    claimableQuests,
     selectHero,
     toggleAudio,
     toggleBgm,
@@ -45,6 +49,11 @@ export function App() {
     enhanceSlot,
     reforgeSlot,
     upgradeSkill,
+    advanceJob,
+    awakenSecond,
+    upgradeTreeNode,
+    resetSkillTree,
+    claimQuest,
     buyPotions,
     commitDungeonRewards,
     exportSaveCode,
@@ -115,7 +124,7 @@ export function App() {
         if (d.tab === 'play') {
           setScreen('dungeon');
         } else {
-          const validTabs: HubTab[] = ['dungeons', 'forge', 'skills', 'heroes', 'codex'];
+          const validTabs: HubTab[] = ['dungeons', 'quests', 'forge', 'skills', 'heroes', 'codex'];
           setTab(validTabs.includes(d.tab) ? d.tab : 'dungeons');
           setScreen('hub');
         }
@@ -243,6 +252,11 @@ export function App() {
             <Swords size={20} />
             <span>副本出征</span>
           </button>
+          <button className={`nav-item ${tab === 'quests' ? 'active' : ''}`} onClick={() => setTab('quests')}>
+            <ScrollText size={20} />
+            <span>剧情任务</span>
+            {claimableQuests > 0 && <span className="nav-badge" style={{ background: '#d97706' }}>{claimableQuests}</span>}
+          </button>
           <button className={`nav-item ${tab === 'forge' ? 'active' : ''}`} onClick={() => setTab('forge')}>
             <Hammer size={20} />
             <span>装备锻造</span>
@@ -250,7 +264,7 @@ export function App() {
           </button>
           <button className={`nav-item ${tab === 'skills' ? 'active' : ''}`} onClick={() => setTab('skills')}>
             <Sparkles size={20} />
-            <span>技能演武</span>
+            <span>技能转职</span>
             {heroProg.sp > 0 && <span className="nav-badge" style={{ background: '#16a34a' }}>{heroProg.sp}</span>}
           </button>
           <button className={`nav-item ${tab === 'heroes' ? 'active' : ''}`} onClick={() => setTab('heroes')}>
@@ -264,15 +278,28 @@ export function App() {
         </nav>
 
         {/* Center Live WebGL2 Hero Stage */}
-        <section className={`hero-stage-col ${tab === 'forge' || tab === 'skills' || tab === 'codex' ? 'mobile-collapse-stage' : ''}`}>
+        <section className={`hero-stage-col ${tab === 'forge' || tab === 'skills' || tab === 'codex' || tab === 'quests' ? 'mobile-collapse-stage' : ''}`}>
           <div className="hero-stage-canvas">
             <div className="hero-stage-overlay-top">
               <div className="hero-name-plate">
-                <div style={{ fontSize: 16, fontWeight: 900, color: kit.accent }}>
-                  {kit.name} <span style={{ color: '#ffd43b', fontSize: 13 }}>Lv.{heroProg.lv}</span>
+                <div style={{ fontSize: 16, fontWeight: 900, color: kit.accent, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span>{kit.name}</span>
+                  <span style={{ color: '#ffd43b', fontSize: 13 }}>Lv.{heroProg.lv}</span>
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      padding: '1px 6px',
+                      borderRadius: 99,
+                      background: 'rgba(0,0,0,0.65)',
+                      border: `1px solid ${activeStats.jobColor}`,
+                      color: activeStats.jobColor,
+                    }}
+                  >
+                    {activeStats.jobBadge}
+                  </span>
                 </div>
                 <div style={{ fontSize: 10.5, fontFamily: 'ui-monospace, monospace', color: 'var(--text-dim)', marginTop: 2 }}>
-                  {kit.classTitle}
+                  {activeStats.jobTitle}
                 </div>
               </div>
               {activeStats.weaponEnhance > 0 && (
@@ -330,6 +357,28 @@ export function App() {
               </div>
             </div>
 
+            {/* Active Main Story Quest Quick Tracker Strip */}
+            {(() => {
+              const claimed = new Set(save.records.claimedQuests || []);
+              const curMain = QUEST_CATALOG.find((q) => q.category === 'main' && !claimed.has(q.id));
+              if (!curMain) return null;
+              const p = curMain.getProgress(buildQuestContext(save, heroId));
+              const done = p.cur >= p.target;
+              return (
+                <button className={`active-quest-strip ${done ? 'ready' : ''}`} onClick={() => setTab('quests')}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, width: '100%' }}>
+                    <span style={{ fontSize: 11, fontWeight: 900, color: done ? '#5cff9d' : '#ffd43b' }}>
+                      📜 {curMain.chapterTag} · {curMain.title}
+                    </span>
+                    <span style={{ fontSize: 10.5, fontWeight: 900, color: done ? '#5cff9d' : 'var(--accent)' }}>
+                      {done ? '🎁 可领奖!' : `${p.cur}/${p.target}`}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-dim)', textAlign: 'left' }}>{curMain.objectiveText}</div>
+                </button>
+              );
+            })()}
+
             <button className="btn-primary" style={{ width: '100%', padding: '12px 16px', fontSize: 14 }} onClick={() => setScreen('dungeon')}>
               <Flame size={17} />
               立即进入 2.5D 深渊地下城
@@ -354,6 +403,14 @@ export function App() {
               gold={save.gold}
             />
           )}
+          {tab === 'quests' && (
+            <QuestStoryPanel
+              save={save}
+              heroId={heroId}
+              onClaimQuest={claimQuest}
+              onJumpToTab={(t) => setTab(t)}
+            />
+          )}
           {tab === 'forge' && (
             <GearForgePanel
               equipped={save.equipped}
@@ -372,12 +429,16 @@ export function App() {
           {tab === 'skills' && (
             <SkillsDojoPanel
               heroId={heroId}
-              sp={heroProg.sp}
+              heroProg={heroProg}
               gold={save.gold}
-              skillLevels={heroProg.skillLevels}
+              shards={save.shards}
               weaponEnhance={activeStats.weaponEnhance}
               audioEnabled={save.audioEnabled}
               onUpgradeSkill={(slot) => upgradeSkill(heroId, slot)}
+              onUpgradeTreeNode={(nid) => upgradeTreeNode(heroId, nid)}
+              onResetTree={() => resetSkillTree(heroId)}
+              onAdvanceJob={(jid) => advanceJob(heroId, jid)}
+              onAwakenSecond={() => awakenSecond(heroId)}
             />
           )}
           {tab === 'heroes' && (

@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, Users } from 'lucide-react';
 import { ASSETS_MANIFEST } from '../data/assetsManifest';
 import { HERO_KITS, HERO_ORDER, HeroId } from '../data/gameData';
+import { findJobSpec } from '../data/storyData';
 import { HeroProgression } from '../state/useGameStore';
 
 interface HeroSelectPanelProps {
@@ -35,6 +36,8 @@ export const HeroSelectPanel: React.FC<HeroSelectPanelProps> = ({
           const p = heroesProg[id];
           const isCur = id === activeHero;
           const portrait = ASSETS_MANIFEST.portraits[id];
+          const jobSpec = findJobSpec(p.jobId);
+          const treePts = Object.values(p.skillTree || {}).reduce((a, b) => a + (b || 0), 0);
           return (
             <button
               key={id}
@@ -46,17 +49,17 @@ export const HeroSelectPanel: React.FC<HeroSelectPanelProps> = ({
                 <img src={portrait} alt={k.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               </div>
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                   <span style={{ fontSize: 15, fontWeight: 900, color: k.accent }}>{k.name}</span>
                   <span style={{ fontSize: 11, fontWeight: 800, color: '#ffd43b' }}>Lv.{p.lv}</span>
                 </div>
-                <div style={{ fontSize: 10.5, fontFamily: 'ui-monospace, monospace', opacity: 0.72 }}>
-                  {k.classTitle}
+                <div style={{ fontSize: 10.5, fontFamily: 'ui-monospace, monospace', color: jobSpec ? jobSpec.color : 'var(--text-dim)', fontWeight: jobSpec ? 800 : 400 }}>
+                  {jobSpec ? (p.awakened2 ? `👑 ${jobSpec.awaken2Name}` : jobSpec.badge) : `${k.classTitle} · 待转职`}
                 </div>
                 <div style={{ fontSize: 11, color: '#e2ddf0' }}>武器：{k.weaponType}</div>
                 <div style={{ fontSize: 11, color: 'var(--text-dim)', lineHeight: 1.45 }}>{k.passive}</div>
                 <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
-                  <span style={{ color: '#5cff9d' }}>SP {p.sp} · 技能 [{p.skillLevels.join('/')}]</span>
+                  <span style={{ color: '#5cff9d' }}>SP {p.sp} · 天赋 {treePts}/17</span>
                   {isCur && (
                     <span style={{ color: k.accent, display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 800 }}>
                       <CheckCircle2 size={13} /> 当前出战
