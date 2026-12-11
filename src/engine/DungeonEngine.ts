@@ -289,6 +289,9 @@ export class DungeonEngine {
   private paused = false;
   private ended = false;
   private keys = new Set<string>();
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchHoldAttack = false;
 
   // Scene layers
   private bgLayer = new Container();
@@ -548,6 +551,24 @@ export class DungeonEngine {
 
   public setAudio(on: boolean): void {
     this.cfg.audioEnabled = on;
+  }
+
+  public setTouchMove(mx: number, mz: number): void {
+    this.touchMoveX = clamp(mx, -1, 1);
+    this.touchMoveZ = clamp(mz, -1, 1);
+  }
+
+  public setTouchHoldAttack(holding: boolean): void {
+    this.touchHoldAttack = holding;
+    if (holding && !this.paused && !this.ended) this.tryAttack();
+  }
+
+  public triggerAttackFromHud(): void {
+    if (!this.paused && !this.ended) this.tryAttack();
+  }
+
+  public triggerJumpFromHud(): void {
+    if (!this.paused && !this.ended) this.tryJump();
   }
 
   public triggerSkillFromHud(slot: 0 | 1 | 2 | 3): void {
@@ -1131,6 +1152,10 @@ export class DungeonEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dx += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dz -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dz += 1;
+    if (dx === 0 && dz === 0 && (Math.abs(this.touchMoveX) > 0.12 || Math.abs(this.touchMoveZ) > 0.12)) {
+      dx = this.touchMoveX;
+      dz = this.touchMoveZ;
+    }
     if (dx === 0 && dz === 0) dx = p.facing;
     else {
       const len = Math.hypot(dx, dz) || 1;
@@ -1989,7 +2014,12 @@ export class DungeonEngine {
         if (this.comboTimer <= 0) this.comboHits = 0;
       }
 
-      // 8-Way Movement
+      // Support hold-to-combo on mobile touch attack button!
+      if (this.touchHoldAttack && p.atkCd <= 0 && p.dashT <= 0) {
+        this.tryAttack();
+      }
+
+      // 8-Way Movement (Keyboard + Smooth Multi-Touch Analog Stick!)
       if (p.dashT > 0) {
         p.dashT -= dt;
         this.spawnGhost(p.x, p.z, p.alt, p.facing, p.alt > 8 ? L.jump : L.dash, 0.24);
@@ -2007,7 +2037,11 @@ export class DungeonEngine {
         if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
         if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
         if (mx !== 0 && mz !== 0) { mx *= 0.7071; mz *= 0.7071; }
-        if (mx !== 0) {
+        if (mx === 0 && mz === 0 && (Math.abs(this.touchMoveX) > 0.08 || Math.abs(this.touchMoveZ) > 0.08)) {
+          mx = this.touchMoveX;
+          mz = this.touchMoveZ;
+        }
+        if (Math.abs(mx) > 0.08) {
           const newSign = mx > 0 ? 1 : -1;
           if (p.alt <= 2 && p.prevMoveSign !== 0 && newSign !== p.prevMoveSign && Math.abs(p.vx) > 220) {
             p.animSqX = 1.15; p.animSqY = 0.88;
@@ -2017,8 +2051,8 @@ export class DungeonEngine {
           p.facing = newSign;
         }
         const accel = 1 - Math.exp(-dt * 20);
-        p.vx = mx !== 0 ? lerp(p.vx, mx * p.speed, accel) : p.vx * Math.exp(-dt * 16);
-        p.vz = mz !== 0 ? lerp(p.vz, mz * p.speed * 0.68, accel) : p.vz * Math.exp(-dt * 16);
+        p.vx = Math.abs(mx) > 0.05 ? lerp(p.vx, mx * p.speed, accel) : p.vx * Math.exp(-dt * 16);
+        p.vz = Math.abs(mz) > 0.05 ? lerp(p.vz, mz * p.speed * 0.68, accel) : p.vz * Math.exp(-dt * 16);
       }
 
       p.x = clamp(p.x + p.vx * dt, 62, rm.width - 62);
@@ -2500,11 +2534,19 @@ export class DungeonEngine {
     // =========================================================================
     const viewW = this.app.screen.width;
     const viewH = this.app.screen.height;
-    const worldScale = clamp(viewH / 700, 0.78, 1.32);
+    const isPortrait = viewW < viewH;
+    const isCompactLandscape = !isPortrait && viewH < 520;
+    const worldScale = isPortrait
+      ? clamp(Math.min(viewH / 760, viewW / 580), 0.54, 1.05)
+      : isCompactLandscape
+      ? clamp(viewH / 620, 0.56, 0.92)
+      : clamp(viewH / 700, 0.78, 1.32);
     const visibleW = viewW / worldScale;
-    const targetCamX = clamp(p.x - visibleW * 0.48 + p.facing * 50, 0, Math.max(0, rm.width - visibleW));
+    const targetCamX = clamp(p.x - visibleW * 0.48 + p.facing * (isPortrait ? 32 : 50), 0, Math.max(0, rm.width - visibleW));
     this.camX = lerp(this.camX, targetCamX, 1 - Math.exp(-dtRaw * 8));
-    const worldOffY = viewH * 0.88 - Z_MAX * worldScale;
+    // Leave clean space at bottom on portrait phones for virtual joystick & action buttons!
+    const bottomAnchor = isPortrait ? 0.78 : isCompactLandscape ? 0.90 : 0.88;
+    const worldOffY = viewH * bottomAnchor - Z_MAX * worldScale;
 
     const sx = this.shake > 0.3 ? (Math.random() - 0.5) * this.shake : 0;
     const sy = this.shake > 0.3 ? (Math.random() - 0.5) * this.shake : 0;

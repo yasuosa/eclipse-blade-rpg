@@ -71,6 +71,7 @@ export const DojoPreviewCanvas = React.forwardRef<DojoStageHandle, DojoPreviewCa
       if (!host) return;
       let destroyed = false;
       let app: Application | null = null;
+      let roRef: ResizeObserver | null = null;
 
       (async () => {
         const bundle: LoadedPixiBundle = await loadPixiBundle();
@@ -90,7 +91,15 @@ export const DojoPreviewCanvas = React.forwardRef<DojoStageHandle, DojoPreviewCa
           return;
         }
         host.innerHTML = '';
+        app.canvas.style.display = 'block';
+        app.canvas.style.width = '100%';
+        app.canvas.style.height = '100%';
         host.appendChild(app.canvas);
+
+        roRef = new ResizeObserver(() => {
+          if (!destroyed && app) app.resize();
+        });
+        roRef.observe(host);
 
         const L = ASSETS_MANIFEST.heroes.layout;
         const root = new Container();
@@ -249,7 +258,7 @@ export const DojoPreviewCanvas = React.forwardRef<DojoStageHandle, DojoPreviewCa
           const kit = HERO_KITS[hid];
           const W = app!.screen.width;
           const H = app!.screen.height;
-          const drawH = mode === 'hub' ? clamp(H * 0.64, 240, 340) : clamp(H * 0.88, 175, 228);
+          const drawH = mode === 'hub' ? clamp(H * 0.72, 150, 340) : clamp(H * 0.88, 145, 228);
 
           if (cb) cb(idx);
           hero.x = hero.homeX;
@@ -378,7 +387,7 @@ export const DojoPreviewCanvas = React.forwardRef<DojoStageHandle, DojoPreviewCa
           circleSpr.rotation = t * 0.25;
           circleSpr.tint = kit.hex;
 
-          const bScale = (mode === 'hub' ? clamp(H * 0.23, 92, 134) : clamp(H * 0.32, 66, 92)) / Math.max(1, brazierL.texture.height);
+          const bScale = (mode === 'hub' ? clamp(H * 0.25, 62, 134) : clamp(H * 0.32, 62, 92)) / Math.max(1, brazierL.texture.height);
           brazierL.scale.set(bScale);
           brazierR.scale.set(bScale);
           brazierL.position.set(W * 0.14, floorY + 14);
@@ -447,7 +456,7 @@ export const DojoPreviewCanvas = React.forwardRef<DojoStageHandle, DojoPreviewCa
           hero.sqX = lerp(hero.sqX, 1, 1 - Math.exp(-dt * 14));
           hero.sqY = lerp(hero.sqY, 1, 1 - Math.exp(-dt * 14));
 
-          const drawH = mode === 'hub' ? clamp(H * 0.64, 240, 340) : clamp(H * 0.88, 175, 228);
+          const drawH = mode === 'hub' ? clamp(H * 0.72, 150, 340) : clamp(H * 0.88, 145, 228);
           const sc = drawH / ASSETS_MANIFEST.heroes.cellH;
           const breath = hero.atkT <= 0 ? Math.sin(t * 3.4) * 0.015 : 0;
 
@@ -613,6 +622,7 @@ export const DojoPreviewCanvas = React.forwardRef<DojoStageHandle, DojoPreviewCa
 
       return () => {
         destroyed = true;
+        if (roRef) { roRef.disconnect(); roRef = null; }
         if (app) {
           app.destroy({ removeView: true }, { children: true, texture: false });
           app = null;

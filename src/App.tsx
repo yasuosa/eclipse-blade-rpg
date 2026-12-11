@@ -132,16 +132,16 @@ export function App() {
       <header className="top-bar">
         <div className="brand-group">
           <button
-            className="btn-ghost"
+            className="btn-ghost home-back-btn"
             onClick={() => setScreen('home')}
             title="返回全屏动态 ASCII 首页"
-            style={{ padding: '6px 11px' }}
+            style={{ padding: '6px 10px' }}
           >
             <Home size={14} />
-            返回首页
+            <span className="home-back-txt">首页</span>
           </button>
           <div className="brand-logo">R</div>
-          <div>
+          <div className="brand-text-wrap">
             <div className="brand-title">蚀界斩影 // ECLIPSE BLADE</div>
             <div className="brand-sub">WEBGL2 · PIXIJS v8 COMMERCIAL EDITION</div>
           </div>
@@ -149,7 +149,7 @@ export function App() {
 
         <div className="res-group">
           <div className="res-pill gs" title="综合战力评分">
-            ⚔️ 战力 {activeStats.gearScore}
+            ⚔️ <span className="res-lbl">战力 </span>{activeStats.gearScore}
           </div>
           <div className="res-pill gold" title="金币（用于强化、买药与开启装备罐）">
             🪙 {save.gold}
@@ -157,7 +157,7 @@ export function App() {
           <div className="res-pill shard" title="深渊晶石（用于 +1~+15 强化装备）">
             💎 {save.shards}
           </div>
-          <div className="res-pill" style={{ color: '#94a3b8' }}>
+          <div className="res-pill stats-pill" style={{ color: '#94a3b8' }}>
             通关 {save.records.clears} · 斩敌 {save.records.totalKills}
           </div>
           <button className="icon-btn" onClick={toggleAudio} title="音效开关">
@@ -206,7 +206,7 @@ export function App() {
         </nav>
 
         {/* Center Live WebGL2 Hero Stage */}
-        <section className="hero-stage-col">
+        <section className={`hero-stage-col ${tab === 'forge' || tab === 'skills' || tab === 'ascii' ? 'mobile-collapse-stage' : ''}`}>
           <div className="hero-stage-canvas">
             <div className="hero-stage-overlay-top">
               <div className="hero-name-plate">

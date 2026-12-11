@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LogOut, Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, LogOut, Volume2, VolumeX } from 'lucide-react';
 import { ASSETS_MANIFEST } from '../data/assetsManifest';
 import {
   DIFFICULTIES,
@@ -16,6 +16,7 @@ import {
 import { DungeonEndSummary, DungeonEngine, HudSnapshot } from '../engine/DungeonEngine';
 import { playSfx } from '../engine/sfx';
 import { ComputedHeroStats } from '../state/useGameStore';
+import { MobileTouchControls } from './MobileTouchControls';
 
 export interface DungeonRewardPayload {
   won: boolean;
@@ -80,6 +81,24 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
   const [flipCards, setFlipCards] = useState<FlipOption[]>([]);
   const [pickedFlip, setPickedFlip] = useState<number | null>(null);
   const [runNonce, setRunNonce] = useState(0);
+  const [touchMode, setTouchMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth <= 960 || window.matchMedia('(pointer: coarse)').matches;
+  });
+  const [showPortraitTip, setShowPortraitTip] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < window.innerHeight && window.innerWidth <= 768;
+  });
+
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = window.innerWidth <= 960 || window.matchMedia('(pointer: coarse)').matches;
+      if (mobile) setTouchMode(true);
+      setShowPortraitTip((prev) => prev && window.innerWidth < window.innerHeight);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const kit = HERO_KITS[heroId];
   const dgSpec = DUNGEONS.find((d) => d.id === dungeonId) || DUNGEONS[0];
@@ -245,18 +264,31 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
             alt={kit.name}
             style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover', border: `1.5px solid ${kit.accent}` }}
           />
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12.5, fontWeight: 900 }}>
               {kit.name} <span style={{ color: '#ffd43b' }}>Lv.{hud?.lv ?? stats.lv}</span>
               {stats.weaponEnhance > 0 && (
                 <span style={{ marginLeft: 6, color: stats.weaponEnhance >= 12 ? '#e879f9' : '#00e5ff', fontSize: 11 }}>
-                  +{stats.weaponEnhance} 武器
+                  +{stats.weaponEnhance}
                 </span>
               )}
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-dim)', fontFamily: 'ui-monospace, monospace' }}>
               {hud?.roomLabel || dgSpec.name} · 🪙{hud?.gold ?? 0} · 💎{hud?.shards ?? 0}
             </div>
+            {/* Compact Mobile HP/MP/Energy bars directly under hero chip when Touch Controls replace bottom desktop HUD */}
+            {touchMode && hud && (
+              <div className="mobile-vitals-strip">
+                <div className="mv-bar">
+                  <div className="mv-fill hp" style={{ width: `${(hud.hp / Math.max(1, hud.maxHp)) * 100}%` }} />
+                  <span>HP {hud.hp}/{hud.maxHp}{hud.shield > 0 ? ` +🛡${hud.shield}` : ''}</span>
+                </div>
+                <div className="mv-bar">
+                  <div className="mv-fill mp" style={{ width: `${(hud.mp / Math.max(1, hud.maxMp)) * 100}%` }} />
+                  <span>MP {hud.mp} · ⚡{hud.energy}%</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
         {renderBossBar()}
@@ -274,14 +306,21 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
       {/* Top-Right Controls, FPS Telemetry, Interactive Grid Minimap & DMC Combo */}
       <div className="hud-top-right">
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <span className="res-pill" style={{ padding: '4px 9px', fontSize: 11, color: '#5cff9d' }}>
+          <span className="res-pill hud-fps-pill" style={{ padding: '4px 9px', fontSize: 11, color: '#5cff9d' }}>
             WebGL2 · {hud?.fps ?? 60} FPS
           </span>
+          <button
+            className={`icon-btn ${touchMode ? 'active-touch-btn' : ''}`}
+            onClick={() => setTouchMode((v) => !v)}
+            title="开启/关闭手机虚拟摇杆与触控技能盘"
+          >
+            <Gamepad2 size={15} />
+          </button>
           <button className="icon-btn" onClick={onToggleAudio} title="开关音效">
             {audioEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
           </button>
-          <button className="btn-ghost" onClick={() => onExitToTown()}>
-            <LogOut size={13} /> 返回城镇
+          <button className="btn-ghost" onClick={() => onExitToTown()} style={{ padding: '6px 9px', fontSize: 11.5 }}>
+            <LogOut size={13} /> 城镇
           </button>
         </div>
 
@@ -389,8 +428,16 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
         </div>
       )}
 
-      {/* Bottom Commercial DNF HUD */}
-      {hud && (
+      {/* Non-blocking Portrait Orientation Tip */}
+      {showPortraitTip && (
+        <div className="portrait-tip">
+          <span>📱 横屏操控视野更佳（竖屏同样支持完整游玩）</span>
+          <button onClick={() => setShowPortraitTip(false)}>✕</button>
+        </div>
+      )}
+
+      {/* Bottom Controls: Desktop DNF Action Bar OR Multi-Touch DNF Mobile Controls */}
+      {hud && !touchMode && (
         <div className="hud-bottom">
           {/* HP Orb */}
           <div className="orb-wrap" style={{ borderColor: '#ff3858' }}>
@@ -474,13 +521,27 @@ export const DungeonView: React.FC<DungeonViewProps> = ({
         </div>
       )}
 
+      {hud && touchMode && (
+        <MobileTouchControls
+          heroId={heroId}
+          hud={hud}
+          onMove={(mx, mz) => engineRef.current?.setTouchMove(mx, mz)}
+          onAttackHold={(h) => engineRef.current?.setTouchHoldAttack(h)}
+          onJump={() => engineRef.current?.triggerJumpFromHud()}
+          onLauncher={() => engineRef.current?.triggerLauncherFromHud()}
+          onDash={() => engineRef.current?.triggerDashFromHud()}
+          onSkill={(slot) => engineRef.current?.triggerSkillFromHud(slot)}
+          onPotion={(kind) => engineRef.current?.usePotion(kind)}
+        />
+      )}
+
       {/* Shrine Relic Choice Modal */}
       {shrineChoices && (
         <div className="modal-backdrop">
           <div className="modal-box">
             <div style={{ fontSize: 19, fontWeight: 900, color: '#ffd43b' }}>⛩️ 暗黑祭坛 · 选择一项本局史诗赐福</div>
             <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>已自动恢复 35% 生命值并补充 1 瓶生命圣药！</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
               {shrineChoices.map((r) => (
                 <button
                   key={r.id}
