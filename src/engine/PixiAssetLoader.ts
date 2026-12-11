@@ -2,6 +2,23 @@ import { Assets, Rectangle, Texture } from 'pixi.js';
 import { ASSETS_MANIFEST } from '../data/assetsManifest';
 import { HeroId } from '../data/gameData';
 
+export interface LoadedMobaBundle {
+  riftMap: Texture;
+  turretBlue: Texture;
+  turretRed: Texture;
+  nexusBlue: Texture;
+  nexusRed: Texture;
+  minionBlue: Texture;
+  minionRed: Texture;
+  minionSiege: Texture;
+  brush3d: Texture;
+  golemBlue: Texture;
+  golemRed: Texture;
+  baron3d: Texture;
+  tree3d: Texture;
+  hero3d: Record<HeroId, Texture>;
+}
+
 export interface LoadedPixiBundle {
   heroFrames: Record<HeroId, Texture[]>;
   enemyFrames: Record<string, { frames: Texture[]; cellW: number; cellH: number }>;
@@ -9,6 +26,7 @@ export interface LoadedPixiBundle {
   vfx: Record<HeroId, Texture>;
   ultVfx: Record<HeroId, Texture>;
   props: Record<string, Texture>;
+  moba: LoadedMobaBundle;
   glowTex: Texture;
   beamTex: Texture;
 }
@@ -98,6 +116,21 @@ export function loadPixiBundle(): Promise<LoadedPixiBundle> {
     Object.values(ASSETS_MANIFEST.vfx).forEach((u) => urls.add(u));
     Object.values(ASSETS_MANIFEST.ultVfx).forEach((u) => urls.add(u));
     Object.values(ASSETS_MANIFEST.props).forEach((u) => urls.add(u));
+    const M = ASSETS_MANIFEST.moba;
+    urls.add(M.riftMap);
+    urls.add(M.turretBlue);
+    urls.add(M.turretRed);
+    urls.add(M.nexusBlue);
+    urls.add(M.nexusRed);
+    urls.add(M.minionBlue);
+    urls.add(M.minionRed);
+    urls.add(M.minionSiege);
+    urls.add(M.brush3d);
+    urls.add(M.golemBlue);
+    urls.add(M.golemRed);
+    urls.add(M.baron3d);
+    urls.add(M.tree3d);
+    Object.values(M.hero3d).forEach((u) => urls.add(u));
 
     const loaded = (await Assets.load(Array.from(urls), (progress) => {
       emitProgress(0.08 + progress * 0.86);
@@ -137,6 +170,28 @@ export function loadPixiBundle(): Promise<LoadedPixiBundle> {
       props[k] = loaded[u];
     }
 
+    const moba: LoadedMobaBundle = {
+      riftMap: loaded[M.riftMap],
+      turretBlue: loaded[M.turretBlue],
+      turretRed: loaded[M.turretRed],
+      nexusBlue: loaded[M.nexusBlue],
+      nexusRed: loaded[M.nexusRed],
+      minionBlue: loaded[M.minionBlue],
+      minionRed: loaded[M.minionRed],
+      minionSiege: loaded[M.minionSiege],
+      brush3d: loaded[M.brush3d],
+      golemBlue: loaded[M.golemBlue],
+      golemRed: loaded[M.golemRed],
+      baron3d: loaded[M.baron3d],
+      tree3d: loaded[M.tree3d],
+      hero3d: {
+        cyber: loaded[M.hero3d.cyber],
+        crimson: loaded[M.hero3d.crimson],
+        frost: loaded[M.hero3d.frost],
+        jade: loaded[M.hero3d.jade],
+      },
+    };
+
     cachedBundle = {
       heroFrames,
       enemyFrames,
@@ -144,6 +199,7 @@ export function loadPixiBundle(): Promise<LoadedPixiBundle> {
       vfx,
       ultVfx,
       props,
+      moba,
       glowTex: makeGlowTexture(),
       beamTex: makeEpicBeamTexture(),
     };

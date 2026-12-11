@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
+import { Application, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import { ASSETS_MANIFEST } from '../data/assetsManifest';
 import { HERO_ORDER, HeroId } from '../data/gameData';
 import {
@@ -184,14 +184,19 @@ interface MinionEntity {
   isRanged: boolean;
   x: number;
   y: number;
+  facing: number;
+  walkPhase: number;
+  baseScale: number;
   hp: number;
   maxHp: number;
   atk: number;
   range: number;
   atkCd: number;
+  atkAnimT: number;
   hurtT: number;
   root: Container;
-  body: Graphics;
+  spr: Sprite;
+  shadow: Graphics;
   hpGfx: Graphics;
 }
 
@@ -301,6 +306,33 @@ interface ClickRipple {
   life: number;
 }
 
+interface MobaBurst {
+  spr: Sprite;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  endScale: number;
+  spin: number;
+}
+
+interface BrushClusterNode {
+  zoneId: string;
+  x: number;
+  y: number;
+  spr: Sprite;
+  baseScale: number;
+  phase: number;
+}
+
+interface AmbientMote {
+  spr: Sprite;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  phase: number;
+}
+
 export class MobaEngine {
   private container: HTMLElement;
   private cfg: MobaStartConfig;
@@ -330,7 +362,12 @@ export class MobaEngine {
   private zones: MobaZone[] = [];
   private floats: MobaFloat[] = [];
   private ripples: ClickRipple[] = [];
+  private bursts: MobaBurst[] = [];
+  private brushNodes: BrushClusterNode[] = [];
+  private mapCircles: { spr: Sprite; speed: number }[] = [];
+  private motes: AmbientMote[] = [];
   private turretBeams: { x1: number; y1: number; x2: number; y2: number; color: number; life: number }[] = [];
+  private use3DModels = true;
 
   // Match State
   private elapsedSec = 0;
@@ -452,6 +489,20 @@ export class MobaEngine {
 
   public setAudio(on: boolean): void { this.cfg.audioEnabled = on; }
   public setHaptics(on: boolean): void { this.cfg.hapticsEnabled = on; }
+  public setUse3DModels(on: boolean): void {
+    this.use3DModels = on;
+    if (!this.bundle) return;
+    for (const ch of this.champs) {
+      if (on) {
+        const tex = this.bundle.moba.hero3d[ch.heroId];
+        ch.spr.texture = tex;
+        ch.spr.anchor.set(0.5, 0.94);
+      } else {
+        ch.spr.texture = this.bundle.heroFrames[ch.heroId][0];
+        ch.spr.anchor.set(ASSETS_MANIFEST.heroes.anchorRatio, 0.94);
+      }
+    }
+  }
   public setTouchMove(mx: number, my: number): void {
     this.touchMoveX = clamp(mx, -1, 1);
     this.touchMoveY = clamp(my, -1, 1);
@@ -513,87 +564,34 @@ export class MobaEngine {
   }
 
   // =========================================================================
-  // 1. PAINTED WEBGL2 ECLIPSE RIFT ARENA (2600 x 1800)
+  // 1. AAA 3D-PAINTED WEBGL2 ECLIPSE RIFT ARENA (2600 x 1800)
   // =========================================================================
   private buildRiftMap(): void {
     const b = this.bundle!;
+
+    // 1. Full-Bleed 2K Hand-Painted 3D Summoner's Rift Terrain Texture
+    const terrainSpr = new Sprite(b.moba.riftMap);
+    terrainSpr.position.set(0, 0);
+    terrainSpr.width = RIFT_W;
+    terrainSpr.height = RIFT_H;
+    this.mapLayer.addChild(terrainSpr);
+
+    // 2. Subtle Glowing Fountain Rings & Baron Pit Abyssal Rim Overlay
     const g = new Graphics();
-
-    // Base dark-emerald forest rift ground
-    g.rect(0, 0, RIFT_W, RIFT_H).fill({ color: 0x0d171c });
-
-    // Subtle stone grid pattern
-    for (let x = 0; x < RIFT_W; x += 160) {
-      g.moveTo(x, 0).lineTo(x, RIFT_H).stroke({ color: 0x16262f, width: 1.5, alpha: 0.45 });
-    }
-    for (let y = 0; y < RIFT_H; y += 160) {
-      g.moveTo(0, y).lineTo(RIFT_W, y).stroke({ color: 0x16262f, width: 1.5, alpha: 0.45 });
-    }
-
-    // Diagonal Rift River (Top-Left to Bottom-Right)
-    g.poly([
-      220, 0, 490, 0,
-      RIFT_W, RIFT_H - 360, RIFT_W, RIFT_H - 110,
-      RIFT_W - 220, RIFT_H, RIFT_W - 500, RIFT_H,
-      0, 360, 0, 120,
-    ]).fill({ color: 0x0c283d, alpha: 0.78 });
-    g.moveTo(350, 0).lineTo(RIFT_W - 350, RIFT_H).stroke({ color: 0x38bdf8, width: 4, alpha: 0.24 });
-
-    // Jungle terrain rock islands (atmospheric depth framing!)
-    const islands = [
-      [540, 480, 210, 150],
-      [700, 1080, 200, 130],
-      [1520, 1240, 210, 145],
-      [1880, 720, 200, 140],
-      [1480, 430, 190, 110],
-      [1120, 1360, 190, 110],
-    ];
-    for (const [ix, iy, irx, iry] of islands) {
-      g.ellipse(ix, iy, irx + 14, iry + 12).fill({ color: 0x070d12, alpha: 0.8 });
-      g.ellipse(ix, iy, irx, iry).fill({ color: 0x132229, alpha: 0.92 }).stroke({ color: 0x1f3a47, width: 2.5 });
-    }
-
-    // 3 Crisp Paved Gothic Stone Lanes (Top, Mid, Bot)
-    const drawLane = (pts: { x: number; y: number }[], width: number) => {
-      g.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
-      g.stroke({ color: 0x262d3d, width: width + 16, cap: 'round', join: 'round' });
-      g.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
-      g.stroke({ color: 0x1b2130, width, cap: 'round', join: 'round' });
-      g.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
-      g.stroke({ color: 0x38bdf8, width: 2, alpha: 0.14 });
-    };
-    drawLane(LANE_WAYPOINTS.top, 136);
-    drawLane(LANE_WAYPOINTS.mid, 146);
-    drawLane(LANE_WAYPOINTS.bot, 136);
-
-    // Blue & Red Base Plazas + Fountains
-    g.circle(300, 1515, 290).fill({ color: 0x0e1d33, alpha: 0.92 }).stroke({ color: 0x00e5ff, width: 4, alpha: 0.5 });
-    g.circle(FOUNTAINS.blue.x, FOUNTAINS.blue.y, FOUNTAINS.blue.r).fill({ color: 0x00e5ff, alpha: 0.16 }).stroke({ color: 0x00e5ff, width: 3, alpha: 0.8 });
-
-    g.circle(2300, 285, 290).fill({ color: 0x2b0e18, alpha: 0.92 }).stroke({ color: 0xff2442, width: 4, alpha: 0.5 });
-    g.circle(FOUNTAINS.red.x, FOUNTAINS.red.y, FOUNTAINS.red.r).fill({ color: 0xff2442, alpha: 0.16 }).stroke({ color: 0xff2442, width: 3, alpha: 0.8 });
-
-    // Baron Pit Arena Ring
-    g.circle(960, 540, 132).fill({ color: 0x1d092b, alpha: 0.72 }).stroke({ color: 0xd946ef, width: 3, alpha: 0.65 });
-
-    // 6 Stealth Brush Patches (Tall Glowing Emerald Grass!)
-    for (const br of RIFT_BRUSHES) {
-      g.ellipse(br.x, br.y, br.rx, br.ry).fill({ color: 0x0f3b2e, alpha: 0.82 }).stroke({ color: 0x18f2a8, width: 2, alpha: 0.55 });
-      for (let k = -3; k <= 3; k++) {
-        const gx = br.x + k * (br.rx * 0.22);
-        const gy = br.y + ((k % 2) * 10 - 5);
-        g.moveTo(gx, gy + 12).lineTo(gx - 5, gy - 10).lineTo(gx + 4, gy + 10)
-          .stroke({ color: 0x34d399, width: 2.2, alpha: 0.7 });
-      }
-    }
-
+    g.circle(FOUNTAINS.blue.x, FOUNTAINS.blue.y, FOUNTAINS.blue.r)
+      .fill({ color: 0x00e5ff, alpha: 0.08 })
+      .stroke({ color: 0x38bdf8, width: 3, alpha: 0.72 });
+    g.circle(FOUNTAINS.red.x, FOUNTAINS.red.y, FOUNTAINS.red.r)
+      .fill({ color: 0xff2442, alpha: 0.08 })
+      .stroke({ color: 0xff3858, width: 3, alpha: 0.72 });
+    // Baron Pit glowing purple aura ring
+    g.circle(930, 562, 128)
+      .fill({ color: 0x581c87, alpha: 0.14 })
+      .stroke({ color: 0xd946ef, width: 2.5, alpha: 0.55 });
     this.mapLayer.addChild(g);
 
-    // Rotating base & mid magic circles
-    const addCircle = (x: number, y: number, r: number, tint: number, alpha: number) => {
+    // 3. Rotating Arcane Magic Circles (Center Crossroads, Blue/Red Nexuses, Baron Pit)
+    const addCircle = (x: number, y: number, r: number, tint: number, alpha: number, speed: number) => {
       const sp = new Sprite(b.props.magicCircle);
       sp.anchor.set(0.5);
       sp.position.set(x, y);
@@ -602,23 +600,86 @@ export class MobaEngine {
       sp.blendMode = 'add';
       sp.alpha = alpha;
       this.mapLayer.addChild(sp);
+      this.mapCircles.push({ spr: sp, speed });
     };
-    addCircle(1300, 900, 165, 0x00e5ff, 0.22);
-    addCircle(300, 1515, 190, 0x00e5ff, 0.35);
-    addCircle(2300, 285, 190, 0xff2442, 0.35);
-    addCircle(960, 540, 125, 0xd946ef, 0.42);
+    addCircle(1290, 900, 148, 0x38bdf8, 0.24, 0.18);
+    addCircle(385, 1530, 175, 0x00e5ff, 0.34, 0.25);
+    addCircle(2145, 315, 175, 0xff2442, 0.34, -0.25);
+    addCircle(930, 562, 118, 0xd946ef, 0.45, -0.35);
 
-    // Atmospheric Gothic Pillars flanking Baron Pit & Bases
-    const pilTex = b.props.pillar;
-    if (pilTex) {
-      for (const [px, py] of [[855, 470], [1065, 470], [560, 1340], [2040, 460]]) {
-        const p = new Sprite(pilTex);
-        p.anchor.set(0.5, 1);
-        p.scale.set(120 / Math.max(1, pilTex.height));
-        p.position.set(px, py);
-        p.alpha = 0.85;
-        this.mapLayer.addChild(p);
+    // 4. Depth-Sorted 3D Swaying Stealth Brush Clusters (Real 3D Foliage!)
+    this.brushNodes = [];
+    const brTex = b.moba.brush3d;
+    for (const br of RIFT_BRUSHES) {
+      const offsets: [number, number, number][] = [
+        [-br.rx * 0.42, 4, 0.92],
+        [0, -6, 1.08],
+        [br.rx * 0.42, 6, 0.94],
+      ];
+      for (const [ox, oy, scMul] of offsets) {
+        const spr = new Sprite(brTex);
+        spr.anchor.set(0.5, 0.82);
+        const baseScale = (92 / Math.max(1, brTex.height)) * scMul;
+        spr.scale.set(baseScale);
+        spr.position.set(br.x + ox, br.y + oy);
+        spr.zIndex = br.y + oy + 8;
+        this.entityLayer.addChild(spr);
+        this.brushNodes.push({
+          zoneId: br.id,
+          x: br.x + ox,
+          y: br.y + oy,
+          spr,
+          baseScale,
+          phase: Math.random() * Math.PI * 2,
+        });
       }
+    }
+
+    // 5. Depth-Sorted 3D Pine & Crystal Cliff Props along Jungle Borders (Real Y-Depth!)
+    const treeTex = b.moba.tree3d;
+    const treePlacements: [number, number, number, number][] = [
+      [530, 560, 160, 1],
+      [620, 1020, 145, -1],
+      [1040, 1340, 155, 1],
+      [1495, 445, 155, -1],
+      [1975, 760, 150, 1],
+      [2050, 1250, 160, -1],
+      [1260, 390, 140, 1],
+      [1350, 1430, 145, -1],
+    ];
+    for (const [tx, ty, targetH, flip] of treePlacements) {
+      const sp = new Sprite(treeTex);
+      sp.anchor.set(0.5, 0.86);
+      const sc = targetH / Math.max(1, treeTex.height);
+      sp.scale.set(sc * flip, sc);
+      sp.position.set(tx, ty);
+      sp.zIndex = ty;
+      this.entityLayer.addChild(sp);
+    }
+
+    // 6. Floating Ambient Rift Fireflies & River Mist Sparkles
+    this.motes = [];
+    const moteColors = [0x38bdf8, 0x5cff9d, 0xf0abfc, 0xffd43b];
+    for (let i = 0; i < 42; i++) {
+      const spr = new Sprite(b.glowTex);
+      spr.anchor.set(0.5);
+      const sz = 10 + Math.random() * 16;
+      spr.width = spr.height = sz;
+      spr.tint = moteColors[i % moteColors.length];
+      spr.blendMode = 'add';
+      spr.alpha = 0.25 + Math.random() * 0.35;
+      const mx = Math.random() * RIFT_W;
+      const my = Math.random() * RIFT_H;
+      spr.position.set(mx, my);
+      this.vfxLayer.addChild(spr);
+      this.motes.push({
+        spr,
+        x: mx,
+        y: my,
+        vx: (Math.random() - 0.5) * 24,
+        vy: -10 - Math.random() * 18,
+        phase: Math.random() * Math.PI * 2,
+      });
     }
   }
 
@@ -630,21 +691,26 @@ export class MobaEngine {
       const isNexus = spec.kind === 'nexus';
       const col = spec.team === 'blue' ? 0x00e5ff : 0xff2442;
 
-      const baseShadow = new Graphics().ellipse(0, 6, isNexus ? 58 : 38, isNexus ? 24 : 16).fill({ color: 0x000000, alpha: 0.58 });
-      const tex = isNexus ? (b.props.crystal || b.props.shrine) : (b.props.pillar || b.props.brazier);
+      const baseShadow = new Graphics()
+        .ellipse(0, 8, isNexus ? 86 : 48, isNexus ? 36 : 20)
+        .fill({ color: 0x000000, alpha: 0.54 });
+
+      const tex = isNexus
+        ? spec.team === 'blue' ? b.moba.nexusBlue : b.moba.nexusRed
+        : spec.team === 'blue' ? b.moba.turretBlue : b.moba.turretRed;
+
       const spr = new Sprite(tex);
-      spr.anchor.set(0.5, 0.88);
-      const targetH = isNexus ? 148 : 132;
+      spr.anchor.set(0.5, isNexus ? 0.78 : 0.88);
+      const targetH = isNexus ? 215 : 168;
       spr.scale.set(targetH / Math.max(1, tex.height));
-      spr.tint = spec.team === 'blue' ? 0xc2f5ff : 0xffc4ce;
 
       const orb = new Sprite(b.glowTex);
       orb.anchor.set(0.5);
-      orb.position.set(0, isNexus ? -56 : -92);
-      orb.width = orb.height = isNexus ? 155 : 96;
+      orb.position.set(0, isNexus ? -74 : -124);
+      orb.width = orb.height = isNexus ? 170 : 108;
       orb.tint = col;
       orb.blendMode = 'add';
-      orb.alpha = 0.72;
+      orb.alpha = 0.52;
 
       const hpGfx = new Graphics();
       root.addChild(rangeGfx, baseShadow, spr, orb, hpGfx);
@@ -672,28 +738,35 @@ export class MobaEngine {
     const b = this.bundle!;
     for (const c of JUNGLE_CAMPS) {
       const root = new Container();
-      const sh = new Graphics().ellipse(0, 4, c.kind === 'baron' ? 54 : 32, 14).fill({ color: 0x000000, alpha: 0.55 });
-      const frameKey = c.kind === 'baron' ? 'boss' : 'heavy';
-      const spec = b.enemyFrames[frameKey] || b.enemyFrames.heavy;
-      const spr = new Sprite(spec.frames[0]);
-      spr.anchor.set(0.5, c.kind === 'baron' ? 0.65 : 0.92);
-      const drawH = c.kind === 'baron' ? 168 : 104;
-      spr.scale.set(drawH / Math.max(1, spec.cellH));
-      spr.tint = c.kind === 'blue_buff' ? 0x67e8f9 : c.kind === 'red_buff' ? 0xff7b89 : 0xe879f9;
+      const sh = new Graphics()
+        .ellipse(0, 8, c.kind === 'baron' ? 76 : 44, c.kind === 'baron' ? 28 : 18)
+        .fill({ color: 0x000000, alpha: 0.56 });
+
+      const tex =
+        c.kind === 'baron'
+          ? b.moba.baron3d
+          : c.kind === 'blue_buff'
+            ? b.moba.golemBlue
+            : b.moba.golemRed;
+
+      const spr = new Sprite(tex);
+      spr.anchor.set(0.5, 0.88);
+      const drawH = c.kind === 'baron' ? 210 : 138;
+      spr.scale.set(drawH / Math.max(1, tex.height));
 
       const hpGfx = new Graphics();
       const lbl = new Text({
-        text: c.kind === 'baron' ? '🐉 深渊大龙 BARON' : c.kind === 'blue_buff' ? '🔵 蓝 Buff' : '🔴 红 Buff',
+        text: c.kind === 'baron' ? '🐉 深渊大龙 · ECLIPSE BARON' : c.kind === 'blue_buff' ? '🔵 蔚蓝魔像 (蓝Buff)' : '🔴 绯红魔像 (红Buff)',
         style: new TextStyle({
           fontFamily: '"PingFang SC", ui-monospace, sans-serif',
-          fontSize: 11,
+          fontSize: 11.5,
           fontWeight: '900',
           fill: c.kind === 'baron' ? '#f0abfc' : c.kind === 'blue_buff' ? '#38bdf8' : '#ff6b81',
-          stroke: { color: '#040308', width: 3 },
+          stroke: { color: '#040308', width: 3.2 },
         }),
       });
       lbl.anchor.set(0.5, 1);
-      lbl.position.set(0, c.kind === 'baron' ? -115 : -98);
+      lbl.position.set(0, c.kind === 'baron' ? -198 : -136);
 
       root.addChild(sh, spr, hpGfx, lbl);
       root.position.set(c.x, c.y);
@@ -755,9 +828,10 @@ export class MobaEngine {
 
     const root = new Container();
     const shadow = new Graphics();
-    const spr = new Sprite(b.heroFrames[heroId][0]);
-    spr.anchor.set(ASSETS_MANIFEST.heroes.anchorRatio, 0.94);
-    const sc = 104 / ASSETS_MANIFEST.heroes.cellH;
+    const tex3d = b.moba.hero3d[heroId];
+    const spr = new Sprite(this.use3DModels ? tex3d : b.heroFrames[heroId][0]);
+    spr.anchor.set(this.use3DModels ? 0.5 : ASSETS_MANIFEST.heroes.anchorRatio, 0.94);
+    const sc = this.use3DModels ? 114 / Math.max(1, tex3d.height) : 104 / ASSETS_MANIFEST.heroes.cellH;
     spr.scale.set(sc);
     if (team === 'red') spr.tint = 0xffccd6;
 
@@ -1121,6 +1195,7 @@ export class MobaEngine {
 
     // [R] ULTIMATE ABILITY!
     this.spawnFloat(ch.x, ch.y - 84, `👑 ${sk.name}!`, ch.kit.accent);
+    this.spawnBurst(aim.x, aim.y - 18, this.bundle!.ultVfx[ch.heroId], ch.kit.hex, 0.55, 1.35, 0.52, 2.2);
     if (ch.heroId === 'cyber') {
       this.spawnZone({ team: ch.team, owner: ch, kind: 'orbital', x: aim.x, y: aim.y, r: 220, life: 1.25, maxLife: 1.25, tick: 0.08, dmg: Math.round((95 + st.atk * 1.15) * pow), stunSec: 1.25, color: 0x00e5ff });
     } else if (ch.heroId === 'crimson') {
@@ -1240,6 +1315,7 @@ export class MobaEngine {
   }
 
   private spawnMinionWaves(withSiege: boolean): void {
+    const b = this.bundle!;
     const lanes: LaneId[] = ['top', 'mid', 'bot'];
     for (const team of ['blue', 'red'] as MobaTeam[]) {
       const nexus = this.structures.find((s) => s.team === team && s.kind === 'nexus');
@@ -1251,16 +1327,33 @@ export class MobaEngine {
         for (let i = 0; i < count; i++) {
           const isSiege = withSiege && i === count - 1;
           const isRanged = !isSiege && i === 2;
-          const offX = (Math.random() - 0.5) * 48;
-          const offY = (Math.random() - 0.5) * 48;
+          const offX = (Math.random() - 0.5) * 52;
+          const offY = (Math.random() - 0.5) * 52;
           const root = new Container();
-          const body = new Graphics();
+          const shadow = new Graphics();
+          const tex = isSiege
+            ? b.moba.minionSiege
+            : team === 'blue'
+              ? b.moba.minionBlue
+              : b.moba.minionRed;
+          const spr = new Sprite(tex);
+          spr.anchor.set(0.5, 0.88);
+          const targetH = isSiege ? 68 : isRanged ? 48 : 56;
+          const baseScale = targetH / Math.max(1, tex.height);
+          spr.scale.set(baseScale);
+          if (isSiege && team === 'red') spr.tint = 0xff9fb0;
+          else if (isRanged) spr.tint = team === 'blue' ? 0xc8f4ff : 0xffd1da;
+
+          const shRx = isSiege ? 28 : 19;
+          shadow.ellipse(0, 4, shRx, shRx * 0.42).fill({ color: 0x000000, alpha: 0.48 });
+          shadow.ellipse(0, 4, shRx + 2, shRx * 0.44).stroke({
+            color: team === 'blue' ? 0x38bdf8 : 0xff3858,
+            width: isSiege ? 2 : 1.2,
+            alpha: 0.65,
+          });
+
           const hpGfx = new Graphics();
-          const col = team === 'blue' ? 0x38bdf8 : 0xff3858;
-          const r = isSiege ? 16 : isRanged ? 11 : 12.5;
-          body.ellipse(0, 6, r + 2, r * 0.45).fill({ color: 0x000000, alpha: 0.45 });
-          body.circle(0, -4, r).fill({ color: col }).stroke({ color: isSiege ? 0xffd43b : 0xffffff, width: isSiege ? 2.5 : 1.5 });
-          root.addChild(body, hpGfx);
+          root.addChild(shadow, spr, hpGfx);
           root.position.set(startPt.x + offX, startPt.y + offY);
           root.zIndex = startPt.y + offY;
           this.entityLayer.addChild(root);
@@ -1276,14 +1369,19 @@ export class MobaEngine {
             isRanged,
             x: startPt.x + offX,
             y: startPt.y + offY,
+            facing: team === 'blue' ? 1 : -1,
+            walkPhase: Math.random() * Math.PI * 2,
+            baseScale,
             hp: maxHp,
             maxHp,
             atk: Math.round((isSiege ? 32 : isRanged ? 18 : 14) * (1 + this.waveNum * 0.03)),
             range: isSiege ? 195 : isRanged ? 175 : 58,
             atkCd: Math.random() * 0.4,
+            atkAnimT: 0,
             hurtT: 0,
             root,
-            body,
+            spr,
+            shadow,
             hpGfx,
           });
         }
@@ -1426,16 +1524,23 @@ export class MobaEngine {
       ch.y = clamp(ch.y + ch.vy * dt, 52, RIFT_H - 52);
       if (Math.abs(ch.vx) > 8) ch.facing = ch.vx > 0 ? 1 : -1;
 
-      // Update 20-Frame Sprite Animation!
+      // Update Champion Animation (3D Procedural Stride OR 20-Frame 2D Anime Atlas)
       const spd = Math.hypot(ch.vx, ch.vy);
-      const frames = this.bundle!.heroFrames[ch.heroId];
-      let fIdx: number = L.idle[Math.floor(this.elapsedSec * 4) % L.idle.length];
-      if (ch.atkAnimT > 0) fIdx = L.hit1;
-      else if (spd > 20) {
-        ch.runPhase += dt * 11;
-        fIdx = L.run[Math.floor(ch.runPhase) % L.run.length];
+      if (spd > 20) ch.runPhase += dt * 11.5;
+      if (this.use3DModels) {
+        const tex3d = this.bundle!.moba.hero3d[ch.heroId];
+        if (ch.spr.texture !== tex3d) {
+          ch.spr.texture = tex3d;
+          ch.spr.anchor.set(0.5, 0.94);
+        }
+      } else {
+        const frames = this.bundle!.heroFrames[ch.heroId];
+        let fIdx: number = L.idle[Math.floor(this.elapsedSec * 4) % L.idle.length];
+        if (ch.atkAnimT > 0) fIdx = L.hit1;
+        else if (spd > 20) fIdx = L.run[Math.floor(ch.runPhase) % L.run.length];
+        ch.spr.texture = frames[fIdx] || frames[0];
+        ch.spr.anchor.set(ASSETS_MANIFEST.heroes.anchorRatio, 0.94);
       }
-      ch.spr.texture = frames[fIdx] || frames[0];
     }
   }
 
@@ -1557,6 +1662,17 @@ export class MobaEngine {
       });
     } else {
       this.applyDamage(ch, target, dmg, isCrit);
+      // Spawn vivid slash arc VFX burst at strike point!
+      this.spawnBurst(
+        lerp(ch.x, tp.x, 0.65),
+        lerp(ch.y, tp.y, 0.65) - 24,
+        this.bundle!.vfx[ch.heroId],
+        isCrit ? 0xffd43b : ch.kit.hex,
+        0.26,
+        isCrit ? 0.68 : 0.48,
+        0.22,
+        ch.facing * 4.5
+      );
       if (st.lifesteal > 0) ch.hp = Math.min(ch.maxHp, ch.hp + Math.round(dmg * st.lifesteal));
       if (ch.redBuffT > 0 && target.uType === 'champ') {
         target.ref.slowT = Math.max(target.ref.slowT, 1.5);
@@ -1578,6 +1694,7 @@ export class MobaEngine {
         continue;
       }
       m.atkCd = Math.max(0, m.atkCd - dt);
+      m.atkAnimT = Math.max(0, m.atkAnimT - dt);
       m.hurtT = Math.max(0, m.hurtT - dt);
 
       const tgt =
@@ -1588,13 +1705,15 @@ export class MobaEngine {
       if (tgt) {
         const tp = this.getUnitPos(tgt);
         const d = dist(m.x, m.y, tp.x, tp.y);
+        if (Math.abs(tp.x - m.x) > 3) m.facing = tp.x >= m.x ? 1 : -1;
         if (d <= m.range + (tgt.uType === 'struct' ? 38 : 14)) {
           if (m.atkCd <= 0) {
             m.atkCd = 1.15;
+            m.atkAnimT = 0.22;
             if (m.isRanged || m.isSiege) {
               this.spawnProjectile({
-                team: m.team, owner: null, x: m.x, y: m.y - 10, vx: 0, vy: 0, speed: 460,
-                dmg: m.atk, r: 8, life: 1.0, color: m.team === 'blue' ? 0x38bdf8 : 0xff3858, homingTarget: tgt,
+                team: m.team, owner: null, x: m.x, y: m.y - 22, vx: 0, vy: 0, speed: 480,
+                dmg: m.atk, r: m.isSiege ? 13 : 9, life: 1.0, color: m.team === 'blue' ? 0x38bdf8 : 0xff3858, homingTarget: tgt,
               });
             } else {
               this.applyDamage(null, tgt, m.atk, false);
@@ -1602,8 +1721,11 @@ export class MobaEngine {
           }
           continue;
         }
-        m.x += ((tp.x - m.x) / Math.max(1, d)) * 128 * dt;
-        m.y += ((tp.y - m.y) / Math.max(1, d)) * 128 * dt;
+        const vx = ((tp.x - m.x) / Math.max(1, d)) * 128;
+        const vy = ((tp.y - m.y) / Math.max(1, d)) * 128;
+        m.x += vx * dt;
+        m.y += vy * dt;
+        m.walkPhase += dt * 9.5;
       } else {
         const wps = LANE_WAYPOINTS[m.lane];
         const wp = wps[clamp(m.wpIdx, 0, wps.length - 1)];
@@ -1611,8 +1733,12 @@ export class MobaEngine {
         if (d < 46) {
           m.wpIdx = m.team === 'blue' ? Math.min(wps.length - 1, m.wpIdx + 1) : Math.max(0, m.wpIdx - 1);
         } else {
-          m.x += ((wp.x - m.x) / d) * 134 * dt;
-          m.y += ((wp.y - m.y) / d) * 134 * dt;
+          const vx = ((wp.x - m.x) / d) * 134;
+          const vy = ((wp.y - m.y) / d) * 134;
+          if (Math.abs(vx) > 4) m.facing = vx >= 0 ? 1 : -1;
+          m.x += vx * dt;
+          m.y += vy * dt;
+          m.walkPhase += dt * 10;
         }
       }
     }
@@ -1646,12 +1772,13 @@ export class MobaEngine {
         const tp = this.getUnitPos(s.target);
         this.turretBeams.push({
           x1: s.x,
-          y1: s.y - 92,
+          y1: s.y - 124,
           x2: tp.x,
-          y2: tp.y - 24,
+          y2: tp.y - 26,
           color: s.team === 'blue' ? 0x00e5ff : 0xff2442,
-          life: 0.24,
+          life: 0.28,
         });
+        this.spawnBurst(tp.x, tp.y - 26, this.bundle!.glowTex, s.team === 'blue' ? 0x00e5ff : 0xff2442, 0.45, 1.35, 0.24, 0);
         this.applyDamage(null, s.target, s.atk, false);
         if (s.target.uType === 'champ' && s.target.ref.isPlayer) {
           playSfx('hurt', this.cfg.audioEnabled);
@@ -1716,6 +1843,7 @@ export class MobaEngine {
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
       pr.spr.position.set(pr.x, pr.y);
+      if (Math.hypot(pr.vx, pr.vy) > 5) pr.spr.rotation = Math.atan2(pr.vy, pr.vx);
 
       let dead = pr.life <= 0 || pr.x < 0 || pr.x > RIFT_W || pr.y < 0 || pr.y > RIFT_H;
       if (!dead) {
@@ -2095,14 +2223,41 @@ export class MobaEngine {
   }
 
   private spawnProjectile(spec: Omit<MobaProjectile, 'spr'>): void {
-    const spr = new Sprite(this.bundle!.glowTex);
+    const b = this.bundle!;
+    const tex = spec.r >= 20 ? (b.props.projBoss || b.glowTex) : spec.r >= 13 ? (b.props.projWraith || b.glowTex) : (b.props.projWisp || b.glowTex);
+    const spr = new Sprite(tex);
     spr.anchor.set(0.5);
-    spr.width = spr.height = spec.r * 2.8;
+    const sz = Math.max(24, spec.r * 2.9);
+    spr.width = sz;
+    spr.height = sz;
     spr.tint = spec.color;
     spr.blendMode = 'add';
     spr.position.set(spec.x, spec.y);
+    if (Math.hypot(spec.vx, spec.vy) > 1) spr.rotation = Math.atan2(spec.vy, spec.vx);
     this.vfxLayer.addChild(spr);
     this.projectiles.push({ ...spec, spr });
+  }
+
+  private spawnBurst(
+    x: number,
+    y: number,
+    tex: Texture | undefined,
+    tint: number,
+    startScale: number,
+    endScale: number,
+    life: number,
+    spin: number
+  ): void {
+    if (!tex) return;
+    const spr = new Sprite(tex);
+    spr.anchor.set(0.5);
+    spr.position.set(x, y);
+    spr.scale.set(startScale);
+    spr.tint = tint;
+    spr.blendMode = 'add';
+    spr.alpha = 0.92;
+    this.vfxLayer.addChild(spr);
+    this.bursts.push({ spr, life, maxLife: life, startScale, endScale, spin });
   }
 
   private spawnZone(spec: Omit<MobaZone, 'spr'>): void {
@@ -2151,84 +2306,184 @@ export class MobaEngine {
     const sy = this.shake > 0.3 ? (Math.random() - 0.5) * this.shake : 0;
     this.worldLayer.position.set(-this.camX + sx, -this.camY + sy);
 
-    // 1. Champions visual sync
-    const sc = 104 / ASSETS_MANIFEST.heroes.cellH;
+    // 0. Animate 3D Rift Atmosphere (Magic Circles, Swaying 3D Brushes, Ambient Fireflies)
+    for (const mc of this.mapCircles) {
+      mc.spr.rotation += mc.speed * dt;
+    }
+    for (const bn of this.brushNodes) {
+      const sway = Math.sin(this.elapsedSec * 2.1 + bn.phase) * 0.045;
+      bn.spr.skew.x = sway;
+      const playerNear = this.player && dist(this.player.x, this.player.y, bn.x, bn.y) < 115;
+      bn.spr.alpha = lerp(bn.spr.alpha, playerNear ? 0.56 : 0.96, 1 - Math.exp(-dt * 8));
+    }
+    for (const mt of this.motes) {
+      mt.x += (mt.vx + Math.sin(this.elapsedSec * 1.4 + mt.phase) * 14) * dt;
+      mt.y += mt.vy * dt;
+      if (mt.y < 0) mt.y = RIFT_H;
+      if (mt.x < 0) mt.x = RIFT_W;
+      if (mt.x > RIFT_W) mt.x = 0;
+      mt.spr.position.set(mt.x, mt.y);
+      mt.spr.alpha = 0.22 + 0.28 * (0.5 + 0.5 * Math.sin(this.elapsedSec * 3 + mt.phase));
+    }
+
+    // 1. Champions visual sync (3D Procedural Locomotion + Buff Orbs + Hit Flash + Overhead Bars)
     for (const ch of this.champs) {
       if (ch.respawnT > 0) continue;
       ch.root.position.set(ch.x, ch.y);
       ch.root.zIndex = ch.y;
-      ch.spr.scale.set(sc * ch.facing, sc);
+
+      const spd = Math.hypot(ch.vx, ch.vy);
+      if (this.use3DModels) {
+        const tex3d = this.bundle!.moba.hero3d[ch.heroId];
+        const baseSc = 114 / Math.max(1, tex3d.height);
+        const bob = spd > 18 ? Math.abs(Math.sin(ch.runPhase * 0.9)) * 7 : Math.sin(this.elapsedSec * 3.2 + ch.x) * 2;
+        const squash = spd > 18 ? 1 + Math.sin(ch.runPhase * 1.8) * 0.045 : 1 + Math.sin(this.elapsedSec * 3.2) * 0.018;
+        const atkPunch = ch.atkAnimT > 0 ? 1 + (ch.atkAnimT / 0.25) * 0.14 : 1;
+        ch.spr.y = -bob;
+        ch.spr.scale.set(baseSc * ch.facing * (2 - squash) * atkPunch, baseSc * squash * atkPunch);
+        ch.spr.rotation = spd > 18 ? ch.facing * Math.sin(ch.runPhase * 0.9) * 0.065 : ch.atkAnimT > 0 ? ch.facing * 0.14 : 0;
+      } else {
+        const sc = 104 / ASSETS_MANIFEST.heroes.cellH;
+        ch.spr.y = 0;
+        ch.spr.rotation = 0;
+        ch.spr.scale.set(sc * ch.facing, sc);
+      }
+
+      if (ch.hurtT > 0) ch.spr.tint = 0xffffff;
+      else ch.spr.tint = ch.team === 'red' ? 0xffd2db : 0xffffff;
+
       const hiddenFromPlayer = ch.team === 'red' && ch.inBrush && dist(ch.x, ch.y, this.player.x, this.player.y) > 155;
       ch.root.visible = !hiddenFromPlayer;
       ch.spr.alpha = ch.inBrush ? 0.56 : 1.0;
 
-      // Ground Ring + Recall Circle + Buff Auras
+      // Ground Ring + Recall Circle + Buff Auras + Orbiting Buff Orbs
       ch.shadow.clear();
-      ch.shadow.ellipse(0, 4, 24, 9).fill({ color: 0x000000, alpha: 0.52 });
+      ch.shadow.ellipse(0, 5, 29, 12).fill({ color: 0x000000, alpha: 0.54 });
       const ringCol = ch.isPlayer ? 0x5cff9d : ch.team === 'blue' ? 0x00e5ff : 0xff2442;
-      ch.shadow.ellipse(0, 4, 26, 11).stroke({ color: ringCol, width: ch.isPlayer ? 2.4 : 1.5, alpha: 0.85 });
-      if (ch.recallT > 0) ch.shadow.ellipse(0, 4, 42, 18).stroke({ color: 0x38bdf8, width: 3 });
-      if (ch.baronBuffT > 0) ch.shadow.ellipse(0, 4, 34, 15).stroke({ color: 0xe879f9, width: 2.2 });
+      ch.shadow.ellipse(0, 5, 31, 13).stroke({ color: ringCol, width: ch.isPlayer ? 2.6 : 1.6, alpha: 0.9 });
+      if (ch.wBuffT > 0) ch.shadow.ellipse(0, 5, 39, 17).stroke({ color: ch.kit.hex, width: 2.2, alpha: 0.78 });
+      if (ch.recallT > 0) ch.shadow.ellipse(0, 5, 46, 20).stroke({ color: 0x38bdf8, width: 3.2 });
+      if (ch.baronBuffT > 0) ch.shadow.ellipse(0, 5, 38, 17).stroke({ color: 0xe879f9, width: 2.6 });
+      if (ch.blueBuffT > 0) {
+        const a = this.elapsedSec * 3.2;
+        ch.shadow.circle(Math.cos(a) * 34, -22 + Math.sin(a) * 14, 5.5).fill({ color: 0x38bdf8, alpha: 0.95 });
+      }
+      if (ch.redBuffT > 0) {
+        const a = this.elapsedSec * 3.2 + Math.PI;
+        ch.shadow.circle(Math.cos(a) * 34, -22 + Math.sin(a) * 14, 5.5).fill({ color: 0xff4d6d, alpha: 0.95 });
+      }
 
       // LoL Overhead Segmented HP + MP Bar + Lv Badge
-      const bw = 64;
+      const bw = 68;
       const bx = -bw * 0.5;
-      const by = -108;
+      const by = -118;
       ch.hpGfx.clear();
-      ch.hpGfx.rect(bx - 1, by - 1, bw + 2, 12).fill({ color: 0x05050a, alpha: 0.88 });
+      ch.hpGfx.rect(bx - 1, by - 1, bw + 2, 12.5).fill({ color: 0x05050a, alpha: 0.9 });
       const hpCol = ch.isPlayer ? 0x22c55e : ch.team === 'blue' ? 0x38bdf8 : 0xff2e4c;
-      ch.hpGfx.rect(bx, by, bw * clamp(ch.hp / ch.maxHp, 0, 1), 6.5).fill({ color: hpCol });
-      if (ch.shield > 0) {
-        ch.hpGfx.rect(bx, by, bw * clamp(ch.shield / ch.maxHp, 0, 1), 6.5).fill({ color: 0xe2e8f0, alpha: 0.72 });
+      ch.hpGfx.rect(bx, by, bw * clamp(ch.hp / ch.maxHp, 0, 1), 7).fill({ color: hpCol });
+      // Crisp LoL-style 250-HP segment ticks
+      for (let t = 1; t < 4; t++) {
+        ch.hpGfx.moveTo(bx + (bw * t) / 4, by).lineTo(bx + (bw * t) / 4, by + 7).stroke({ color: 0x05050a, width: 1, alpha: 0.6 });
       }
-      ch.hpGfx.rect(bx, by + 7.5, bw * clamp(ch.mp / ch.maxMp, 0, 1), 3).fill({ color: 0x38bdf8 });
+      if (ch.shield > 0) {
+        ch.hpGfx.rect(bx, by, bw * clamp(ch.shield / ch.maxHp, 0, 1), 7).fill({ color: 0xe2e8f0, alpha: 0.72 });
+      }
+      ch.hpGfx.rect(bx, by + 8, bw * clamp(ch.mp / ch.maxMp, 0, 1), 3).fill({ color: 0x38bdf8 });
       ch.lvTxt.text = `${ch.lv}`;
-      ch.lvTxt.position.set(bx - 9, by + 5);
+      ch.lvTxt.position.set(bx - 10, by + 5);
     }
 
-    // 2. Minions HP bars
+    // 2. 3D Armored Minions & Siege Cannons Locomotion + HP Bars
     for (const m of this.minions) {
       m.root.position.set(m.x, m.y);
       m.root.zIndex = m.y;
+      const bounce = Math.abs(Math.sin(m.walkPhase)) * (m.isSiege ? 2.5 : 5.5);
+      const atkSc = m.atkAnimT > 0 ? 1.14 : 1.0;
+      m.spr.y = -bounce;
+      m.spr.scale.set(m.baseScale * m.facing * atkSc, m.baseScale * (m.atkAnimT > 0 ? 0.94 : 1.0));
+      m.spr.rotation = m.isSiege ? 0 : m.facing * Math.sin(m.walkPhase) * 0.08;
+      if (m.hurtT > 0) m.spr.tint = 0xffffff;
+      else if (m.isSiege && m.team === 'red') m.spr.tint = 0xff9fb0;
+      else if (m.isRanged) m.spr.tint = m.team === 'blue' ? 0xc8f4ff : 0xffd1da;
+      else m.spr.tint = 0xffffff;
+
       m.hpGfx.clear();
       if (m.hp < m.maxHp) {
-        const bw = m.isSiege ? 38 : 26;
-        m.hpGfx.rect(-bw * 0.5, -24, bw, 4).fill({ color: 0x000000, alpha: 0.8 });
-        m.hpGfx.rect(-bw * 0.5, -24, bw * clamp(m.hp / m.maxHp, 0, 1), 4).fill({ color: m.team === 'blue' ? 0x38bdf8 : 0xff3858 });
+        const bw = m.isSiege ? 44 : 30;
+        const by = m.isSiege ? -72 : -58;
+        m.hpGfx.rect(-bw * 0.5, by, bw, 4.5).fill({ color: 0x05050a, alpha: 0.85 });
+        m.hpGfx.rect(-bw * 0.5, by, bw * clamp(m.hp / m.maxHp, 0, 1), 4.5).fill({ color: m.team === 'blue' ? 0x38bdf8 : 0xff3858 });
       }
     }
 
-    // 3. Structures HP bars & LoL Turret Aggro Range Circle!
+    // 3. 3D Crystal Structures HP Bars, Crystal Glow & LoL Turret Aggro Range Circle!
     for (const s of this.structures) {
       if (!s.alive) continue;
-      s.orb.alpha = 0.58 + 0.25 * Math.sin(this.elapsedSec * 4);
+      s.orb.alpha = 0.42 + 0.24 * Math.sin(this.elapsedSec * 4.2);
+      s.spr.tint = s.hurtT > 0 ? 0xfff5d6 : 0xffffff;
       s.hpGfx.clear();
-      const bw = s.kind === 'nexus' ? 116 : 84;
-      const by = s.kind === 'nexus' ? -135 : -125;
-      s.hpGfx.rect(-bw * 0.5, by, bw, 8).fill({ color: 0x05050a, alpha: 0.88 });
-      s.hpGfx.rect(-bw * 0.5 + 1, by + 1, (bw - 2) * clamp(s.hp / s.maxHp, 0, 1), 6).fill({ color: s.team === 'blue' ? 0x00e5ff : 0xff2442 });
+      const bw = s.kind === 'nexus' ? 132 : 92;
+      const by = s.kind === 'nexus' ? -178 : -168;
+      s.hpGfx.rect(-bw * 0.5, by, bw, 9).fill({ color: 0x05050a, alpha: 0.9 });
+      s.hpGfx.rect(-bw * 0.5 + 1, by + 1, (bw - 2) * clamp(s.hp / s.maxHp, 0, 1), 7).fill({ color: s.team === 'blue' ? 0x00e5ff : 0xff2442 });
 
       s.rangeGfx.clear();
-      if (s.kind === 'turret' && s.team === 'red' && dist(this.player.x, this.player.y, s.x, s.y) < s.range + 180) {
+      if (s.kind === 'turret' && s.team === 'red' && dist(this.player.x, this.player.y, s.x, s.y) < s.range + 190) {
         const aggroPlayer = s.target?.ref === this.player;
-        s.rangeGfx.circle(0, 0, s.range).stroke({ color: aggroPlayer ? 0xff2442 : 0xffd43b, width: aggroPlayer ? 3 : 1.6, alpha: aggroPlayer ? 0.72 : 0.34 });
+        s.rangeGfx.circle(0, 0, s.range).stroke({ color: aggroPlayer ? 0xff2442 : 0xffd43b, width: aggroPlayer ? 3.2 : 1.8, alpha: aggroPlayer ? 0.78 : 0.36 });
       }
     }
 
-    // 4. Jungle Camps HP bars
+    // 4. 3D Jungle Golems & Abyssal Baron Breathing + HP Bars
     for (const c of this.camps) {
       if (!c.alive) continue;
       c.root.position.set(c.x, c.y);
       c.root.zIndex = c.y;
+      const tex = c.kind === 'baron' ? this.bundle!.moba.baron3d : c.kind === 'blue_buff' ? this.bundle!.moba.golemBlue : this.bundle!.moba.golemRed;
+      const baseSc = (c.kind === 'baron' ? 210 : 138) / Math.max(1, tex.height);
+      const breath = 1 + Math.sin(this.elapsedSec * 2.6 + c.homeX) * 0.032;
+      c.spr.scale.set(baseSc * (2 - breath), baseSc * breath);
+      c.spr.tint = c.hurtT > 0 ? 0xffffff : 0xffffff;
       c.hpGfx.clear();
-      const bw = c.kind === 'baron' ? 110 : 66;
-      const by = c.kind === 'baron' ? -108 : -88;
-      c.hpGfx.rect(-bw * 0.5, by, bw, 6).fill({ color: 0x000000, alpha: 0.82 });
-      c.hpGfx.rect(-bw * 0.5 + 1, by + 1, (bw - 2) * clamp(c.hp / c.maxHp, 0, 1), 4).fill({ color: c.kind === 'baron' ? 0xe879f9 : 0xffd43b });
+      const bw = c.kind === 'baron' ? 124 : 74;
+      const by = c.kind === 'baron' ? -190 : -130;
+      c.hpGfx.rect(-bw * 0.5, by, bw, 7).fill({ color: 0x05050a, alpha: 0.86 });
+      c.hpGfx.rect(-bw * 0.5 + 1, by + 1, (bw - 2) * clamp(c.hp / c.maxHp, 0, 1), 5).fill({ color: c.kind === 'baron' ? 0xe879f9 : 0xffd43b });
     }
 
-    // 5. Click Ripples, Turret Laser Beams & Floats
+    // 5. Click Ripples, Turret Laser Beams, Expanding VFX Bursts, Player Aim Indicator & Floats
     this.fxGfx.clear();
+
+    // Subtle LoL Ground Aim Vector Arrow from Player toward Cursor (Desktop!)
+    if (this.player && this.player.respawnT <= 0 && Math.hypot(this.touchMoveX, this.touchMoveY) < 0.1) {
+      const mw = this.getMouseWorld();
+      const ad = dist(this.player.x, this.player.y, mw.x, mw.y);
+      if (ad > 42 && ad < 900) {
+        const ang = Math.atan2(mw.y - this.player.y, mw.x - this.player.x);
+        const ax = this.player.x + Math.cos(ang) * 52;
+        const ay = this.player.y + Math.sin(ang) * 32;
+        this.fxGfx
+          .moveTo(ax, ay)
+          .lineTo(ax + Math.cos(ang) * 16, ay + Math.sin(ang) * 12)
+          .stroke({ color: this.player.kit.hex, width: 2.5, alpha: 0.55 });
+      }
+    }
+
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const bs = this.bursts[i];
+      bs.life -= dt;
+      const t = 1 - clamp(bs.life / bs.maxLife, 0, 1);
+      const scNow = lerp(bs.startScale, bs.endScale, t);
+      bs.spr.scale.set(scNow);
+      bs.spr.rotation += bs.spin * dt;
+      bs.spr.alpha = (1 - t) * 0.92;
+      if (bs.life <= 0) {
+        this.vfxLayer.removeChild(bs.spr);
+        bs.spr.destroy();
+        this.bursts.splice(i, 1);
+      }
+    }
+
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
       rp.life -= dt;
@@ -2239,7 +2494,9 @@ export class MobaEngine {
     for (let i = this.turretBeams.length - 1; i >= 0; i--) {
       const bm = this.turretBeams[i];
       bm.life -= dt;
-      this.fxGfx.moveTo(bm.x1, bm.y1).lineTo(bm.x2, bm.y2).stroke({ color: bm.color, width: 5, alpha: clamp(bm.life * 4, 0, 1) });
+      const al = clamp(bm.life * 3.8, 0, 1);
+      this.fxGfx.moveTo(bm.x1, bm.y1).lineTo(bm.x2, bm.y2).stroke({ color: bm.color, width: 8, alpha: al * 0.45 });
+      this.fxGfx.moveTo(bm.x1, bm.y1).lineTo(bm.x2, bm.y2).stroke({ color: 0xffffff, width: 2.6, alpha: al });
       if (bm.life <= 0) this.turretBeams.splice(i, 1);
     }
     for (let i = this.floats.length - 1; i >= 0; i--) {

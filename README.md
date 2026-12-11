@@ -60,16 +60,16 @@
 | <img src="./docs/screenshots/09-story-quests.png" alt="主线剧情对话剧场与悬赏任务" width="100%" /> | <img src="./docs/screenshots/10-job-transfer.png" alt="英雄双流派转职与二次觉醒仪式" width="100%" /> |
 | 5 章主线剧本 + NPC 对话演出 + 4 项并行冲级悬赏 | 4 英雄 × 2 专属转职流派 + 四阶 SVG 连线天赋技能树（支持免费洗点） |
 
-### 4. 🏟️ 同人物英雄联盟风格 4v4 MOBA《蚀界峡谷 // ECLIPSE RIFT》
+### 4. 🏟️ 同人物 3D 渲染英雄联盟风格 4v4 MOBA《蚀界峡谷 // ECLIPSE RIFT》
 
-| 4v4 三路峡谷实战（大龙/红蓝Buff/防塔/草丛/战术小地图） | 峡谷装备商店 `[P]`（6 格 LoL 经典大件） |
+| 全 3D 渲染三路峡谷实战（3D 大龙 / 红蓝魔像 / 水晶防塔 / 装甲兵线 / 实景小地图） | 全 3D 手绘峡谷装备商店 `[P]`（6 大神装图标） |
 | :---: | :---: |
-| <img src="./docs/screenshots/11-moba-rift.png" alt="4v4 蚀界峡谷 MOBA 实机对战" width="100%" /> | <img src="./docs/screenshots/12-moba-shop.png" alt="蚀界峡谷装备商店" width="100%" /> |
-| 右键/WASD 走位、Q/W/E/R 加点、D闪现/F引燃/B回城、点击小地图调度 | 狂战士护胫 / 破败蚀界之刃 / 灭世者魔帽 / 无尽巨剑 / 兰顿重铠 / 终焉神装 |
+| <img src="./docs/screenshots/11-moba-rift.png" alt="4v4 蚀界峡谷 3D MOBA 实机对战" width="100%" /> | <img src="./docs/screenshots/12-moba-shop.png" alt="蚀界峡谷 3D 手绘装备商店" width="100%" /> |
+| 2K 3D 实景峡谷 + 动态摇曳草丛 + 3D 英雄手办建模（支持局内一键切换 `3D模型 / 2D逐帧`） | 6 枚 3D 绘光神装图标：狂战士护胫 / 破败蚀界之刃 / 灭世者魔帽 / 无尽巨剑 / 黑曜重铠 / 终焉神装 |
 
 <p align="center">
-  <img src="./docs/screenshots/13-moba-mobile.png" alt="手机横屏 MOBA 触控实战" width="76%" /><br />
-  <sub><b>手机横屏 MOBA 模式（844×390）</b>：手游式虚拟摇杆 + Q/W/E/R + 闪现/引燃/推塔/普攻键零遮挡适配</sub>
+  <img src="./docs/screenshots/13-moba-mobile.png" alt="手机横屏 3D MOBA 触控实战" width="76%" /><br />
+  <sub><b>手机横屏 3D MOBA 模式（844×390）</b>：3D 水晶枢纽与泉水高地 + 手游式虚拟摇杆 + Q/W/E/R + 闪现/引燃/推塔/普攻零遮挡适配</sub>
 </p>
 
 ### 5. 地下城移动端深度适配（横屏 `844×390` & 竖屏 `390×844`）

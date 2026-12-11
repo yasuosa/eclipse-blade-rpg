@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Box,
   Gamepad2,
   LogOut,
   Maximize2,
@@ -67,6 +68,7 @@ export const MobaView: React.FC<MobaViewProps> = ({
   const [runNonce, setRunNonce] = useState(0);
   const [knob, setKnob] = useState({ x: 0, y: 0, active: false });
   const [isFs, setIsFs] = useState<boolean>(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
+  const [use3D, setUse3D] = useState<boolean>(true);
   const [touchMode, setTouchMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.innerWidth <= 960 || window.matchMedia('(pointer: coarse)').matches;
@@ -81,6 +83,10 @@ export const MobaView: React.FC<MobaViewProps> = ({
   useEffect(() => {
     engineRef.current?.setHaptics(touchSettings.haptics);
   }, [touchSettings.haptics]);
+
+  useEffect(() => {
+    engineRef.current?.setUse3DModels(use3D);
+  }, [use3D]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -232,6 +238,14 @@ export const MobaView: React.FC<MobaViewProps> = ({
             <ShoppingBag size={13} /> 商店 [P]
           </button>
           <button
+            className={`btn-ghost ${use3D ? 'active-touch-btn' : ''}`}
+            style={{ padding: '5px 9px', fontSize: 11, borderColor: use3D ? '#00e5ff' : undefined, color: use3D ? '#7dd3fc' : undefined }}
+            onClick={() => setUse3D((v) => !v)}
+            title="切换 3D 立体峡谷英雄建模 / 2D 逐帧动漫精灵"
+          >
+            <Box size={13} /> {use3D ? '3D模型' : '2D逐帧'}
+          </button>
+          <button
             className={`icon-btn ${touchMode ? 'active-touch-btn' : ''}`}
             onClick={() => setTouchMode((v) => !v)}
             title="切换手机摇杆触控模式"
@@ -296,18 +310,16 @@ export const MobaView: React.FC<MobaViewProps> = ({
         </div>
       )}
 
-      {/* 4. BOTTOM-RIGHT INTERACTIVE TACTICAL RIFT MINIMAP */}
+      {/* 4. BOTTOM-RIGHT INTERACTIVE 3D TACTICAL RIFT MINIMAP */}
       {hud && !touchMode && (
         <div className="moba-minimap" onClick={handleMinimapClick} title="点击小地图快速前往该位置">
-          <svg viewBox={`0 0 ${hud.minimap.w} ${hud.minimap.h}`} style={{ width: '100%', height: '100%', display: 'block' }}>
-            <rect x={0} y={0} width={hud.minimap.w} height={hud.minimap.h} fill="#081218" />
-            {/* River */}
-            <line x1={300} y1={0} x2={hud.minimap.w - 300} y2={hud.minimap.h} stroke="#0c4a6e" strokeWidth={180} opacity={0.65} />
-            {/* 3 Lanes */}
-            <polyline points="240,1450 240,220 2250,220" fill="none" stroke="#334155" strokeWidth={110} strokeLinejoin="round" />
-            <line x1={300} y1={1515} x2={2300} y2={285} stroke="#334155" strokeWidth={115} />
-            <polyline points="420,1580 2350,1580 2350,350" fill="none" stroke="#334155" strokeWidth={110} strokeLinejoin="round" />
-
+          <img
+            src={ASSETS_MANIFEST.moba.riftMinimap}
+            alt="Eclipse Rift 3D Minimap"
+            className="moba-minimap-bg"
+            draggable={false}
+          />
+          <svg viewBox={`0 0 ${hud.minimap.w} ${hud.minimap.h}`} className="moba-minimap-svg">
             {/* Jungle Camps */}
             {hud.minimap.camps.map((c, idx) =>
               c.alive ? (
@@ -315,15 +327,17 @@ export const MobaView: React.FC<MobaViewProps> = ({
                   key={idx}
                   cx={c.x}
                   cy={c.y}
-                  r={c.kind === 'baron' ? 62 : 42}
+                  r={c.kind === 'baron' ? 66 : 44}
                   fill={c.kind === 'baron' ? '#e879f9' : c.kind === 'blue_buff' ? '#38bdf8' : '#ff6b81'}
+                  stroke="#05050a"
+                  strokeWidth={14}
                 />
               ) : null
             )}
 
             {/* Minions */}
             {hud.minimap.minions.map((m, idx) => (
-              <circle key={idx} cx={m.x} cy={m.y} r={20} fill={m.team === 'blue' ? '#38bdf8' : '#ff3858'} opacity={0.8} />
+              <circle key={idx} cx={m.x} cy={m.y} r={22} fill={m.team === 'blue' ? '#38bdf8' : '#ff3858'} opacity={0.9} />
             ))}
 
             {/* Structures */}
@@ -331,11 +345,11 @@ export const MobaView: React.FC<MobaViewProps> = ({
               s.alive ? (
                 <rect
                   key={idx}
-                  x={s.x - (s.kind === 'nexus' ? 56 : 36)}
-                  y={s.y - (s.kind === 'nexus' ? 56 : 36)}
-                  width={s.kind === 'nexus' ? 112 : 72}
-                  height={s.kind === 'nexus' ? 112 : 72}
-                  rx={12}
+                  x={s.x - (s.kind === 'nexus' ? 58 : 38)}
+                  y={s.y - (s.kind === 'nexus' ? 58 : 38)}
+                  width={s.kind === 'nexus' ? 116 : 76}
+                  height={s.kind === 'nexus' ? 116 : 76}
+                  rx={14}
                   fill={s.team === 'blue' ? '#00e5ff' : '#ff2442'}
                   stroke="#fff"
                   strokeWidth={14}
@@ -350,10 +364,10 @@ export const MobaView: React.FC<MobaViewProps> = ({
                   key={idx}
                   cx={h.x}
                   cy={h.y}
-                  r={h.isPlayer ? 62 : 48}
+                  r={h.isPlayer ? 66 : 50}
                   fill={h.isPlayer ? '#5cff9d' : h.team === 'blue' ? '#00e5ff' : '#ff2442'}
                   stroke="#fff"
-                  strokeWidth={h.isPlayer ? 22 : 12}
+                  strokeWidth={h.isPlayer ? 22 : 14}
                 />
               ) : null
             )}
@@ -367,7 +381,7 @@ export const MobaView: React.FC<MobaViewProps> = ({
               fill="none"
               stroke="#ffffff"
               strokeWidth={24}
-              opacity={0.75}
+              opacity={0.85}
             />
           </svg>
         </div>
@@ -493,7 +507,7 @@ export const MobaView: React.FC<MobaViewProps> = ({
                     style={{ borderColor: it ? it.color : undefined }}
                     title={it ? `${it.name}：${it.desc}` : '空装备槽（按 P 打开商店购买）'}
                   >
-                    {it ? <span style={{ fontSize: 18 }}>{it.icon}</span> : null}
+                    {it ? <img src={it.iconUrl} alt={it.name} className="moba-item-img" draggable={false} /> : null}
                   </div>
                 );
               })}
@@ -630,9 +644,11 @@ export const MobaView: React.FC<MobaViewProps> = ({
                 const canBuy = p.gold >= item.cost && p.items.length < 6;
                 return (
                   <div key={item.id} className="moba-shop-card" style={{ borderColor: canBuy ? item.color : 'rgba(255,255,255,0.12)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 24 }}>{item.icon}</span>
-                      <span style={{ fontSize: 13, fontWeight: 900, color: '#ffd43b' }}>🪙 {item.cost}G</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <div className="moba-shop-icon-wrap" style={{ borderColor: item.color }}>
+                        <img src={item.iconUrl} alt={item.name} className="moba-shop-icon-img" draggable={false} />
+                      </div>
+                      <span style={{ fontSize: 13.5, fontWeight: 900, color: '#ffd43b' }}>🪙 {item.cost}G</span>
                     </div>
                     <div style={{ fontSize: 13.5, fontWeight: 900, color: item.color }}>{item.name}</div>
                     <div style={{ fontSize: 10, fontFamily: 'ui-monospace, monospace', color: 'var(--text-dim)' }}>{item.en}</div>
